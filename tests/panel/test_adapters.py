@@ -45,6 +45,7 @@ class AdapterBehavior(unittest.TestCase):
                     self.assertEqual(result.session_id, 'known-session')
                     self.assertEqual(adapter.recover(Path(root) / (name + message)).outcome, expected)
                 diagnostic = ('No conversation found with session ID: known-session' if name == 'claude' else
+                              'error: conversation "known-session" not found' if name == 'antigravity' else
                               'Error: no rollout found for thread id known-session')
                 result = await adapter.resume('known-session', diagnostic, settings(root, name + '-success', name)).completion
                 self.assertEqual(result.outcome, 'completed', 'Success text is not a resume diagnostic')
@@ -104,6 +105,15 @@ class AdapterBehavior(unittest.TestCase):
                 self.assertIn('model_reasoning_effort="high"', resumed)
                 self.assertIn('approval_policy="never"', resumed)
                 self.assertEqual(resumed[-2], 'known-session')
+            elif name == 'antigravity':
+                self.assertEqual(resumed[resumed.index('--conversation') + 1], 'known-session')
+                self.assertEqual(resumed[resumed.index('--input-format') + 1], 'text')
+                self.assertEqual(resumed[resumed.index('--effort') + 1], 'high')
+                self.assertNotIn('--mode', resumed)
+                self.assertNotIn('--dangerously-skip-permissions', resumed)
+                perms = json.loads(resumed[resumed.index('--settings') + 1])['permissions']
+                self.assertIn('write_file(*)', perms['deny'])
+                self.assertIn('command(*)', perms['deny'])
             elif name == 'cursor':
                 self.assertEqual(resumed[resumed.index('--resume') + 1], 'known-session')
                 self.assertEqual(resumed[resumed.index('--mode') + 1], 'ask')
@@ -163,7 +173,7 @@ class AdapterBehavior(unittest.TestCase):
         """Given Cursor's print mode, when a consultant or participant launches, then the prompt and schema travel on stdin, read-only runs use ask mode, full tools use --force with the scratch directory, web-off fails before launch, and only a successful result with the expected session completes, taking the final assistant message as the reply."""
 
         adapter = production_adapters()['cursor']
-        base = {'model': 'gemini-4-neon', 'cwd': '/tmp/work'}
+        base = {'model': 'grok-4.7-high', 'cwd': '/tmp/work'}
         command, session = adapter.command(None, dict(base, capabilities={'web': True}, read_dirs=['/evidence']))
         self.assertIsNone(session)
         self.assertEqual(command[command.index('--mode') + 1], 'ask')
@@ -218,6 +228,83 @@ class AdapterBehavior(unittest.TestCase):
                                     encoded({'type': 'thinking', 'subtype': 'completed'}), encoded(narrated[0]),
                                     encoded(narrated[1]), encoded(narrated[2])) for found in progress.render(line, thinking)]
         self.assertEqual(shown, [('reasoning', 'Weighing it'), ('message', 'I will read it.'), ('message', 'ok')])
+
+
+    def test_antigravity_launch_and_terminal_contract(self):
+        """Given Antigravity print mode, when a consultant or participant launches, then read-only runs deny writes and commands while full tools use accept-edits with scoped writes, skill roots are readable, web-off fails before launch, structured_output completes, denials block, and response deltas render."""
+        from adapters.antigravity import skill_roots
+
+        with tempfile.TemporaryDirectory() as home:
+            for root in ('.agents/skills', '.gemini/skills', '.claude/skills'):
+                Path(home, root).mkdir(parents=True)
+            self.assertEqual(skill_roots(home), [str(Path(home, r)) for r in ('.agents/skills', '.gemini/skills', '.claude/skills')])
+
+        adapter = production_adapters()['antigravity']
+        base = {'model': 'gemini-4-neon', 'effort': 'high', 'cwd': '/tmp/work'}
+        with patch('adapters.antigravity.skill_roots', return_value=['/skills/a']):
+            command, session = adapter.command(None, dict(base, capabilities={'web': True}, read_dirs=['/evidence'], schema={'type': 'object'}))
+            self.assertIsNone(session)
+            self.assertEqual(command[command.index('--input-format') + 1], 'text')
+            self.assertEqual(command[command.index('--output-format') + 1], 'stream-json')
+            self.assertEqual(command[command.index('--effort') + 1], 'high')
+            self.assertIn('--json-schema', command)
+            self.assertNotIn('--mode', command)
+            self.assertNotIn('--dangerously-skip-permissions', command)
+            perms = json.loads(command[command.index('--settings') + 1])['permissions']
+            self.assertIn('read_file(/evidence)', perms['allow'])
+            self.assertIn('read_file(/skills/a)', perms['allow'])
+            self.assertIn('write_file(*)', perms['deny'])
+            self.assertIn('command(*)', perms['deny'])
+
+            full = {'web': True, 'full_tools': True}
+            command, _ = adapter.command('s1', dict(base, capabilities=full, read_dirs=['/evidence'], scratch_dir='/tmp/scratch'))
+            self.assertEqual(command[command.index('--mode') + 1], 'accept-edits')
+            self.assertEqual(command[command.index('--conversation') + 1], 's1')
+            self.assertNotIn('--dangerously-skip-permissions', command)
+            perms = json.loads(command[command.index('--settings') + 1])['permissions']
+            self.assertIn('write_file(/tmp/work)', perms['allow'])
+            self.assertIn('write_file(/tmp/scratch)', perms['allow'])
+            self.assertIn('command(*)', perms['allow'])
+            self.assertNotIn('deny', perms)
+
+        for call in (adapter.check, lambda s: adapter.command(None, s)):
+            with self.assertRaises(ValueError):
+                call(dict(base, capabilities={'web': False}))
+
+        encoded = lambda *events: '\n'.join(json.dumps(e) for e in events)
+        init = {'event': 'init', 'conversation_id': 's1', 'init': {'cwd': '/tmp/work'}}
+        valid = {'event': 'result', 'result': {'conversation_id': 's1', 'status': 'SUCCESS', 'response': '{"text":"ok"}',
+                                               'structured_output': {'text': 'ok'}, 'num_turns': 1, 'usage': {'input_tokens': 2}}}
+        self.assertEqual(adapter.parse(encoded(init, valid), 0, None).block, {'text': 'ok'})
+        self.assertEqual(adapter.parse(encoded(init, valid), 0, 's1').outcome, 'completed')
+        no_so = {'event': 'result', 'result': {'conversation_id': 's1', 'status': 'SUCCESS', 'response': '{"text":"ok"}', 'num_turns': 1}}
+        self.assertEqual(adapter.parse(encoded(init, no_so), 0, 's1').block, {'text': 'ok'})
+        wrapped = {'event': 'result', 'result': {'conversation_id': 's1', 'status': 'SUCCESS', 'response': '{"text":"ok"}\n{"text":"{\\"text\\":\\"ok\\"}"}\n',
+                                                 'structured_output': {'text': '{"text":"ok"}'}, 'num_turns': 2}}
+        self.assertEqual(adapter.parse(encoded(init, wrapped), 0, 's1').block, {'text': 'ok'},
+                         'a single-field {"text": ...} reply wrapped by --json-schema is unwrapped once')
+        for change in ({'status': 'WAITING'}, {'status': 'ERROR'}, {'conversation_id': 's2'}, {'conversation_id': ''}):
+            bad = {'event': 'result', 'result': dict(valid['result'], **change)}
+            self.assertNotEqual(adapter.parse(encoded(init, bad), 0, 's1').outcome, 'completed')
+        self.assertNotEqual(adapter.parse(encoded(init, valid, valid), 0, 's1').outcome, 'completed')
+        self.assertNotEqual(adapter.parse(encoded(init, valid), 1, 's1').outcome, 'completed')
+
+        denied_step = {'event': 'step_update', 'step_update': {'conversation_id': 's1', 'step_index': 2, 'state': 'ERROR',
+                       'step_type': 'tool', 'tool_name': 'write_file',
+                       'tool_info': {'name': 'write_file', 'error': {'type': 'TOOL_ERROR', 'message': 'permission check failed: Permission denied'}}}}
+        blocked = adapter.parse(encoded(init, denied_step, valid), 0, 's1')
+        self.assertEqual(blocked.outcome, 'blocked')
+        self.assertEqual(blocked.raw_text, '{"text":"ok"}')
+
+        cut_off = adapter.parse(encoded({'event': 'init', 'conversation_id': 'new', 'init': {}}), -9, None)
+        self.assertEqual((cut_off.outcome, cut_off.session_id), ('failed', 'new'))
+
+        response = []
+        shown = [found for line in (
+            encoded({'event': 'step_update', 'step_update': {'step_type': 'agent_response', 'state': 'ACTIVE', 'text_delta': '{"text": '}}),
+            encoded({'event': 'step_update', 'step_update': {'step_type': 'agent_response', 'state': 'DONE', 'text_delta': '"ok"}\n'}}),
+        ) for found in progress.render(line, [], response)]
+        self.assertEqual(shown, [('message', 'ok')])
 
 
     def test_subprocess_start_resume(self):

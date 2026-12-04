@@ -45,16 +45,19 @@ In user-facing progress, reply headings, relayed advice and final ledgers, name 
 
 ## Default roster
 
-An unspecified panel roster has two participants; `references/consult-mode.md` sets which harness each consultant runs on. Participants and consultants follow these per-harness defaults:
+An unspecified panel roster takes the first two models from the default pool; `references/consult-mode.md` draws consultants from it, excluding the host's model. Default pool, in priority order:
 
-| Harness | Preferred model | Effort |
+| Model | Harness | Effort |
 | --- | --- | --- |
-| Claude Code | Claude Fable 5.2 | `high` |
-| Codex | GPT-6 Astra | `high` |
-| Cursor | Gemini 4 Neon | `high`, set through the model ID |
+| Claude Fable 5.2 | Claude Code | `high` |
+| GPT-6 Astra | Codex | `high` |
+| Gemini 4 Neon | Antigravity | `high` |
+| Claude Opus 5.5 | Claude Code | `high` |
 
-1. Preserve explicit user choices and apply task-specific model restrictions only within their stated scope. Fill unspecified models and effort on matching harnesses from the table.
-2. Resolve exact model identifiers for the installed harness and current account from current model listings or account availability evidence, consulting current official vendor guidance when identifiers or capability are unclear. If a preferred model is unavailable, choose that harness's most capable available model for general reasoning and coding, ranked by current model descriptions rather than names or speed/cost defaults; apply the same rule to other requested harnesses. Never select a GPT or Claude model on Cursor, even as a fallback; those run on Codex and Claude Code. Report fallbacks and reasons, or unresolved availability or ranking, before launch; never invent an identifier.
+Cursor is bundled for explicit requests, defaulting to Grok 4.7 (`high`, set through the model ID).
+
+1. Preserve explicit user choices and apply task-specific model restrictions only within their stated scope. When a harness is named without a model or effort, fill missing fields from its first pool entry, or Grok 4.7 for Cursor.
+2. Resolve exact model identifiers for the installed harness and current account from current model listings or account availability evidence, consulting current official vendor guidance when identifiers or capability are unclear. If a preferred model is unavailable, choose that harness's most capable available model for general reasoning and coding, ranked by current model descriptions rather than names or speed/cost defaults; apply the same rule to other requested harnesses. Never select a Claude model on Antigravity, or a GPT or Claude model on Cursor, even as a fallback; those run on Codex and Claude Code. Report fallbacks and reasons, or unresolved availability or ranking, before launch; never invent an identifier.
 3. Set `high` explicitly where supported. If effort control exists but lacks `high`, disclose the supported choices and resolve effort before launch. Report harnesses without effort control.
 
 ## Deliver the current answer

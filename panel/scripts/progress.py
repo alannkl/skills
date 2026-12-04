@@ -7,10 +7,11 @@ import time
 from adapters.base import structured
 
 
-def render(line, thinking=None):
+def render(line, thinking=None, response=None):
     """Return (kind, text) pairs for reasoning or message content in each bundled dialect; tool activity is skipped.
 
-    Cursor streams reasoning as deltas; pass one list per capture as `thinking` to collect them until completion."""
+    Cursor streams reasoning as deltas and Antigravity streams response text as deltas; pass one list per capture as
+    `thinking` or `response` to collect them until completion."""
     try:
         event = json.loads(line)
     except ValueError:
@@ -38,6 +39,20 @@ def render(line, thinking=None):
             thinking.clear()
             if text:
                 found.append(('reasoning', text))
+    elif event.get('event') == 'step_update':  # Antigravity stream-json
+        update = event.get('step_update')
+        if isinstance(update, dict) and update.get('step_type') == 'agent_response':
+            delta = update.get('text_delta')
+            if response is not None:
+                if delta:
+                    response.append(str(delta))
+                if update.get('state') == 'DONE':
+                    text = ''.join(response).strip()
+                    response.clear()
+                    if text:
+                        found.append(('message', unwrap(text)))
+            elif update.get('state') == 'DONE' and delta and str(delta).strip():
+                found.append(('message', unwrap(str(delta).strip())))
     return found
 
 
@@ -87,6 +102,7 @@ def finished(run_dir):
 def stream(run_dir, follow, out, every_discussion=False):
     offsets = {}
     thinking = {}
+    response = {}
     while True:
         done = finished(run_dir)
         first = 1 if every_discussion else first_current_turn(run_dir)
@@ -100,7 +116,7 @@ def stream(run_dir, follow, out, every_discussion=False):
             offsets[path] = offsets.get(path, 0) + complete
             participant, attempt = path.parent.parent.name, path.parent.name
             for line in raw[:complete].decode(errors='replace').splitlines():
-                for kind, text in render(line, thinking.setdefault(path, [])):
+                for kind, text in render(line, thinking.setdefault(path, []), response.setdefault(path, [])):
                     out.write(f'[{participant} {attempt} {kind}]\n{text}\n\n')
                     out.flush()
         if not follow or done:

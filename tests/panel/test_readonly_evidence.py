@@ -43,6 +43,13 @@ class ReadonlyEvidence(unittest.TestCase):
                 self.assertIn('sandbox_mode="workspace-write"', resume)
                 self.assertTrue(all('sandbox_workspace_write.writable_roots=["/tmp/scratch"]' in argv for argv in (start, resume)))
                 self.assertTrue(all('approval_policy="never"' in argv for argv in (start, resume)))
+            elif name == 'antigravity':
+                for argv in (start, resume):
+                    self.assertEqual(argv[argv.index('--mode') + 1], 'accept-edits')
+                    perms = json.loads(argv[argv.index('--settings') + 1])['permissions']
+                    self.assertIn('write_file(/tmp/evidence)', perms['allow'])
+                    self.assertIn('write_file(/tmp/scratch)', perms['allow'])
+                    self.assertIn('command(*)', perms['allow'])
             elif name == 'cursor':
                 self.assertTrue(all('--force' in argv and argv[argv.index('--add-dir') + 1] == '/tmp/scratch' for argv in (start, resume)))
             else:
