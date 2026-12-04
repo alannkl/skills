@@ -222,7 +222,7 @@ class ConsultBehavior(unittest.TestCase):
 
     def test_open_ask_close_keeps_one_session(self):
         """Given a brief, when opened then asked with an attachment, then every bundled harness answers from one session that sees the readable directories and attachment, and a closed consultation refuses further questions."""
-        for harness in ('claude', 'codex', 'cursor'):
+        for harness in ('claude', 'codex', 'antigravity', 'cursor'):
             with tempfile.TemporaryDirectory() as root, self.subTest(harness=harness):
                 root = Path(root)
                 (root / 'brief.md').write_text('Task: tighten the parser. First question: where is the risk?')
@@ -242,11 +242,12 @@ class ConsultBehavior(unittest.TestCase):
                     refused = run(*base, 'open', str(root / 'e'), '--harness', 'fixture', '--model', 'fixture', *effort,
                                   '--brief', str(root / 'brief.md'), expect=2)
                     self.assertIn('model ID', refused['error'])
+                    effort = []
+                if harness in ('antigravity', 'cursor'):
                     refused = run(*base, 'open', str(root / 'w'), '--harness', 'fixture', '--model', 'fixture', '--no-web',
                                   '--brief', str(root / 'brief.md'), expect=2)
                     self.assertIn('web', refused['error'])
                     self.assertFalse((root / 'w' / 'consult.json').exists(), 'a refused open leaves no consultation behind')
-                    effort = []
                 opened = run(*base, 'open', str(root / 'c'), '--harness', 'fixture', '--model', 'fixture', *effort,
                              '--brief', str(root / 'brief.md'), '--read', str(root / 'repo'))
                 self.assertTrue(opened['ok'], opened)
@@ -264,6 +265,11 @@ class ConsultBehavior(unittest.TestCase):
                 inputs = [p.read_text() for p in sorted((root / 'c' / 'turns').glob('t*/input.txt'))]
                 self.assertTrue(all('--json-schema' in c['argv'] or '--output-schema' in c['argv'] or 'JSON Schema' in i
                                     for c, i in zip(commands, inputs)))
+                if harness == 'antigravity':
+                    perms = json.loads(commands[1]['argv'][commands[1]['argv'].index('--settings') + 1])['permissions']
+                    self.assertIn(f"read_file({(root / 'repo').resolve()})", perms['allow'])
+                    self.assertIn('write_file(*)', perms['deny'])
+                    self.assertNotIn('--mode', commands[1]['argv'])
                 if harness == 'cursor':
                     self.assertIn(str((root / 'repo').resolve()), commands[1]['argv'])
                     self.assertNotIn('--force', commands[1]['argv'])

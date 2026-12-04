@@ -171,14 +171,20 @@ class TaskBehavior(unittest.TestCase):
             task = ExecutionPolicy({'workspace': 'edit', 'web': False, 'checks': [[sys.executable, '-m', 'unittest']]} if kind == 'implementation' else {'web': True}, ['a', 'b'], 'a')
             for name, adapter in production_adapters().items():
                 settings = {'model': 'fixture', 'cwd': '/tmp/workspace', 'capabilities': task.capabilities()}
-                if name == 'cursor':
+                if name in ('antigravity', 'cursor'):
                     if kind == 'implementation':
-                        with self.assertRaises(ValueError, msg='Cursor cannot disable web search'):
+                        with self.assertRaises(ValueError, msg=f'{name} cannot disable web search'):
                             adapter.command(None, settings)
                         continue
                     for argv in (adapter.command(None, settings)[0], adapter.command('existing', settings)[0]):
-                        self.assertIn('--force', argv)
-                        self.assertEqual(argv[argv.index('--workspace') + 1], '/tmp/workspace')
+                        if name == 'antigravity':
+                            self.assertEqual(argv[argv.index('--mode') + 1], 'accept-edits')
+                            perms = json.loads(argv[argv.index('--settings') + 1])['permissions']
+                            self.assertIn('write_file(/tmp/workspace)', perms['allow'])
+                            self.assertIn('command(*)', perms['allow'])
+                        else:
+                            self.assertIn('--force', argv)
+                            self.assertEqual(argv[argv.index('--workspace') + 1], '/tmp/workspace')
                     continue
                 first, session = adapter.command(None, settings)
                 resumed, _ = adapter.command(session or 'existing', settings)
@@ -195,16 +201,17 @@ class TaskBehavior(unittest.TestCase):
                     self.assertNotIn('--cd', resumed)
 
 
-    def test_cursor_web_off_fails_before_setup(self):
-        """Given a panel with a Cursor participant and web disabled, when the panel is created, then it fails before writing run state or launching anyone."""
+    def test_web_off_unsupported_harnesses_fail_before_setup(self):
+        """Given a panel with an Antigravity or Cursor participant and web disabled, when the panel is created, then it fails before writing run state or launching anyone."""
 
-        roster = {'drafter': 'a', 'leader': 'a', 'execution': {'web': False}, 'participants': [
-            {'id': 'a', 'role': 'member', 'harness': 'claude', 'settings': {'model': 'fixture'}},
-            {'id': 'b', 'role': 'member', 'harness': 'cursor', 'settings': {'model': 'fixture'}}]}
-        with tempfile.TemporaryDirectory() as root:
-            with self.assertRaisesRegex(ValueError, 'web'):
-                Panel(preset('leader-members'), 'brief', roster, Path(root, 'run'), production_adapters())
-            self.assertFalse(Path(root, 'run').exists())
+        for harness in ('antigravity', 'cursor'):
+            roster = {'drafter': 'a', 'leader': 'a', 'execution': {'web': False}, 'participants': [
+                {'id': 'a', 'role': 'member', 'harness': 'claude', 'settings': {'model': 'fixture'}},
+                {'id': 'b', 'role': 'member', 'harness': harness, 'settings': {'model': 'fixture'}}]}
+            with tempfile.TemporaryDirectory() as root, self.subTest(harness=harness):
+                with self.assertRaisesRegex(ValueError, 'web'):
+                    Panel(preset('leader-members'), 'brief', roster, Path(root, 'run'), production_adapters())
+                self.assertFalse(Path(root, 'run').exists())
 
 
     def test_cancel_validation(self):
@@ -286,6 +293,9 @@ class LiveRegression(unittest.TestCase):
                         self.assertEqual(argv[argv.index('--permission-mode') + 1], 'auto')
                         self.assertEqual(argv[argv.index('--permission-prompts') + 1], 'none')
                         self.assertFalse(any(argument.startswith('Bash(') for argument in argv))
+                    elif name == 'antigravity':
+                        self.assertEqual(argv[argv.index('--mode') + 1], 'accept-edits')
+                        self.assertNotIn('--dangerously-skip-permissions', argv)
                     elif name == 'cursor':
                         self.assertIn('--force', argv)
                     else:

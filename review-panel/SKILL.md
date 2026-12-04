@@ -28,34 +28,34 @@ The parent, meaning this session's harness and model, always runs `code-review` 
 | `normal` (default) | `code-review`                                           |
 | `adversarial`      | `code-review` and `adversarial-review`, in two contexts |
 
-| Tier                 | Fresh voices                                                      |
-| -------------------- | ----------------------------------------------------------------- |
-| `quick`              | the first strong rival                                            |
-| `standard` (default) | the first strong rival, Fable at medium and Gemini 4 Neon at high |
-| `frontier`           | every frontier member and Gemini 4 Neon at xhigh                  |
+| Tier                 | Fresh voices                                                                                                    |
+| -------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `quick`              | the first strong rival                                                                                          |
+| `standard` (default) | first 3 from GPT-6.1 Sol, Claude Fable 5.2 (medium), Gemini 4 Neon, Claude Opus 5.5, skipping the parent's model |
+| `frontier`           | first 3 from Claude Fable 5.2, GPT-6 Astra, Gemini 4 Neon (xhigh), Claude Opus 5.5 (xhigh), skipping the parent's model |
 
 Roster, in rank order within each tier:
 
-| Member           | Harness | Tier     | Sibling          |
-| ---------------- | ------- | -------- | ---------------- |
-| Claude Fable 5.2 | claude  | frontier | Claude Opus 5.5  |
-| GPT-6 Astra      | codex   | frontier | GPT-6.1 Sol      |
-| GPT-6.1 Sol      | codex   | strong   | GPT-6.1 Terra    |
-| Claude Opus 5.5  | claude  | strong   | Claude Fable 5.2 |
-| Gemini 4 Neon    | cursor  | strong   | Grok 4.7         |
-| Grok 4.7         | cursor  | named    | GLM 5.3          |
+| Member           | Harness     | Tier     | Sibling          |
+| ---------------- | ----------- | -------- | ---------------- |
+| Claude Fable 5.2 | claude      | frontier | Claude Opus 5.5  |
+| GPT-6 Astra      | codex       | frontier | GPT-6.1 Sol      |
+| GPT-6.1 Sol      | codex       | strong   | GPT-6.1 Terra    |
+| Claude Opus 5.5  | claude      | strong   | Claude Fable 5.2 |
+| Gemini 4 Neon    | antigravity | strong   | Gemini 4 Carbon  |
+| Grok 4.7         | cursor      | named    | GLM 5.3          |
 
 - **Strong rivals** are the strong members on harnesses other than the parent's, in rank order. With no other harness installed, fill the tier with the parent's sibling, then the **twin**: the parent's own model in a fresh context, skipping duplicates.
 - `named` members join only when named.
-- A member that is the parent's own model runs as its twin.
+- A named member or stand-in matching the parent's model runs as its twin.
 - An unavailable member's sibling stands in, on the same harness.
 
-With an Opus 5.5 parent in a full environment, `quick` reviews with Sol, `standard` with Sol, Fable at medium and Neon at high, and `frontier` with Fable, Astra and Neon at xhigh; `adversarial` runs each in both roles. Step 7 verification goes to the first strong rival or its stand-in, whatever the tier.
+With an Opus 5.5 parent in a full environment, `quick` uses Sol, `standard` uses Sol, Fable (medium) and Neon, and `frontier` uses Fable, Astra and Neon (xhigh); `adversarial` runs each in both roles. Step 7 verification goes to the first strong rival or its stand-in, whatever the tier.
 
 Rules:
 
 - `adversarial-review` runs only in fresh contexts, never in the parent context. A member named twice runs as two separate fresh contexts.
-- **Effort.** Every fresh voice runs at one effort per run: high, or the level the user names. An effort set in a tier holds unless the user names that member's. A member a tier selects twice, such as Neon as the first strong rival, runs once. Cursor takes effort through the model ID, such as `gemini-4-neon-xhigh`. The parent voice keeps the session's own effort.
+- **Effort.** Every fresh voice runs at one effort per run: high, or the level the user names. An effort set in a tier holds unless the user names that member's. If a stand-in lacks the requested effort, use its highest supported effort. A member selected twice by a tier or stand-in runs once. Cursor takes effort through the model ID, such as `grok-4.7-high`. The parent voice keeps the session's own effort.
 - **Missing member.** When a tier or user-named member is unavailable with no stand-in, stop and recommend a composition built from the available members. Proceed only after the user chooses. Sibling and twin stand-ins need no confirmation.
 - Route a voice whose model runs on the parent's own harness through the harness's builtin subagent tool if it has one; route every other voice through `spawn-agent`. Either way, pass the reviewing skill's `SKILL.md` path in the prompt as its charter. Tell the voice to perform the review itself, without spawning agents or invoking `review-panel`.
 - The user may name members beyond the roster: any harness or model the environment can run. For a harness `spawn-agent` has no reference for, run a headless CLI session by that harness's own conventions (its `--help` is the source of truth); if it cannot be run, treat it as a missing member.

@@ -16,10 +16,15 @@ if '--trust' in args:
     raw = raw.split('\n\nReturn only one JSON object matching this JSON Schema')[0]
 if raw in ('RESUME_MISSING', 'RESUME_WRONG_ID', 'RESUME_TRANSIENT', 'RESUME_BLOCKED', 'RESUME_WITH_ACTIVITY'):
     is_codex = 'exec' in args
-    session = args[-2] if is_codex else args[args.index('--resume' if '--resume' in args else '--session-id') + 1]
+    is_agy = '--input-format' in args
+    session = (args[-2] if is_codex else
+               args[args.index('--conversation') + 1] if is_agy else
+               args[args.index('--resume' if '--resume' in args else '--session-id') + 1])
     if raw == 'RESUME_WRONG_ID':
         session = 'different-session'
-    message = ('Error: no rollout found for thread id ' if is_codex else 'No conversation found with session ID: ') + session
+    message = ('Error: no rollout found for thread id ' if is_codex else
+               f'error: conversation "{session}" not found' if is_agy else
+               'No conversation found with session ID: ') + ('' if is_agy else session)
     if '--trust' in args:
         # Cursor emits no missing-session diagnostic, so a missing session stays a plain failure.
         message = 'Cursor resume failed for ' + session
@@ -27,13 +32,24 @@ if raw in ('RESUME_MISSING', 'RESUME_WRONG_ID', 'RESUME_TRANSIENT', 'RESUME_BLOC
         message = 'Connection timed out while loading session ' + session
     if raw == 'RESUME_BLOCKED':
         event = ({'type': 'error', 'error': {'code': 'permission_denied'}} if is_codex else
+                 {'event': 'step_update', 'step_update': {'conversation_id': session, 'step_index': 2, 'state': 'ERROR',
+                  'step_type': 'tool', 'tool_name': 'write_file', 'tool_info': {'name': 'write_file',
+                  'error': {'type': 'TOOL_ERROR', 'message': 'permission check failed for write_file: Permission denied'}}}}
+                 if is_agy else
                  {'type': 'tool_call', 'subtype': 'completed', 'session_id': session, 'tool_call': {'editToolCall': {
                      'args': {'path': 'evidence.txt'}, 'result': {'permissionDenied': {'path': 'evidence.txt'}}}}}
                  if '--trust' in args else
                  {'type': 'result', 'session_id': session, 'permission_denials': [{'tool_name': 'Read'}]})
         print(json.dumps(event))
     if raw == 'RESUME_WITH_ACTIVITY':
-        print(json.dumps({'type': 'item.completed', 'item': {'type': 'command_execution', 'status': 'completed'}}))
+        if is_agy:
+            print(json.dumps({'event': 'init', 'conversation_id': session, 'init': {'cwd': os.getcwd()}}))
+            print(json.dumps({'event': 'step_update', 'step_update': {'conversation_id': session, 'step_index': 1, 'state': 'DONE', 'step_type': 'tool', 'tool_name': 'read_file'}}))
+        else:
+            print(json.dumps({'type': 'item.completed', 'item': {'type': 'command_execution', 'status': 'completed'}}))
+    if is_agy and raw != 'RESUME_BLOCKED':
+        print(json.dumps({'event': 'result', 'result': {'conversation_id': session, 'status': 'ERROR', 'response': '',
+                          'error': message.removeprefix('error: '), 'num_turns': 1 if raw == 'RESUME_WITH_ACTIVITY' else 0, 'usage': {}}}))
     print(message, file=sys.stderr)
     sys.exit(1)
 if 'PANEL_INPUT\n' in raw:
@@ -66,6 +82,18 @@ if 'exec' in args:
                   {'type': 'item.completed', 'item': {'type': 'command_execution', 'command': 'ls', 'status': 'completed'}},
                   {'type': 'item.completed', 'item': {'type': 'agent_message', 'text': json.dumps(block)}},
                   {'type': 'turn.completed', 'usage': {'input_tokens': 10, 'output_tokens': 3}}):
+        print(json.dumps(event))
+elif '--input-format' in args:
+    session = args[args.index('--conversation') + 1] if '--conversation' in args else str(uuid.uuid4())
+    encoded_block = json.dumps(block)
+    half = max(1, len(encoded_block) // 2)
+    for event in ({'event': 'init', 'conversation_id': session, 'init': {'cwd': os.getcwd(), 'permission_mode': 'request-review'}},
+                  {'event': 'step_update', 'step_update': {'conversation_id': session, 'step_index': 0, 'state': 'DONE', 'step_type': 'user_input'}},
+                  {'event': 'step_update', 'step_update': {'conversation_id': session, 'step_index': 1, 'state': 'DONE', 'step_type': 'tool', 'tool_name': 'read_file'}},
+                  {'event': 'step_update', 'step_update': {'conversation_id': session, 'step_index': 2, 'state': 'ACTIVE', 'step_type': 'agent_response', 'text_delta': encoded_block[:half]}},
+                  {'event': 'step_update', 'step_update': {'conversation_id': session, 'step_index': 2, 'state': 'DONE', 'step_type': 'agent_response', 'text_delta': encoded_block[half:] + '\n'}},
+                  {'event': 'result', 'result': {'conversation_id': session, 'status': 'SUCCESS', 'response': encoded_block + '\n',
+                                                 'structured_output': block, 'num_turns': 1, 'usage': {'input_tokens': 10, 'output_tokens': 3}}}):
         print(json.dumps(event))
 elif '--trust' in args:
     session = args[args.index('--resume') + 1] if '--resume' in args else str(uuid.uuid4())
