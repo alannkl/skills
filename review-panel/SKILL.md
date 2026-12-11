@@ -31,16 +31,16 @@ The parent, meaning this session's harness and model, always runs `code-review` 
 | Tier                 | Fresh voices                                                                                                    |
 | -------------------- | --------------------------------------------------------------------------------------------------------------- |
 | `quick`              | the first strong rival                                                                                          |
-| `standard` (default) | first 3 from GPT-6.1 Sol, Claude Fable 5.2 (medium), Gemini 4 Neon, Claude Opus 5.5, skipping the parent's model |
-| `frontier`           | first 3 from Claude Fable 5.2, GPT-6 Astra, Gemini 4 Neon (xhigh), Claude Opus 5.5 (xhigh), skipping the parent's model |
+| `standard` (default) | first 3 from GPT-6.2 Sol, Claude Fable 5.2 (medium), Gemini 4 Neon, Claude Opus 5.5, skipping the parent's model |
+| `frontier`           | first 3 from Claude Fable 5.2, GPT-6.2 Astra, Gemini 4 Neon (xhigh), Claude Opus 5.5 (xhigh), skipping the parent's model |
 
 Roster, in rank order within each tier:
 
 | Member           | Harness     | Tier     | Sibling          |
 | ---------------- | ----------- | -------- | ---------------- |
 | Claude Fable 5.2 | claude      | frontier | Claude Opus 5.5  |
-| GPT-6 Astra      | codex       | frontier | GPT-6.1 Sol      |
-| GPT-6.1 Sol      | codex       | strong   | GPT-6.1 Terra    |
+| GPT-6.2 Astra    | codex       | frontier | GPT-6.2 Sol      |
+| GPT-6.2 Sol      | codex       | strong   | GPT-6.1 Terra    |
 | Claude Opus 5.5  | claude      | strong   | Claude Fable 5.2 |
 | Gemini 4 Neon    | antigravity | strong   | Gemini 4 Carbon  |
 | Grok 4.7         | cursor      | named    | GLM 5.3          |
