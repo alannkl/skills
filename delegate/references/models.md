@@ -1,27 +1,27 @@
 # Model tiers and cost inputs
 
-Opinionated working preferences as of 2026-11-11, not benchmark results. When the supported models change, review the tier placements against observed results on each role's tasks, update the defaults, fallback order and the cost weights under Cost inputs, then refresh the date. A model's name alone does not establish its tier.
+Opinionated working preferences as of 2026-12-11, not benchmark results. When the supported models change, review the tier placements against observed results on each role's tasks, update the defaults, fallback order and the cost weights under Cost inputs, then refresh the date. A model's name alone does not establish its tier.
 
 ## Capability tiers
 
 | Harness | Frontier | Strong | Routine |
 | --- | --- | --- | --- |
 | Claude Code | Claude Fable 5.2 | Claude Opus 5.5 | Claude Sonnet 5.5 |
-| Codex | GPT-6 Astra | GPT-6.1 Sol | No separate default |
+| Codex | GPT-6.2 Astra | GPT-6.2 Sol | No separate default |
 | Cursor | No default | Grok 4.7 High; Grok 4.7 Medium | Composer 2.5 |
 
 Routine covers bounded retrieval and specified procedures. Strong covers general work and synthesis that preserves qualifications and relationships between supplied facts. Frontier covers demanding work that stays within the role's scope and cheap to verify. A stronger model does not expand a role's authority or replace the host's acceptance check.
 
-Rank choices within the active harness; a shared tier does not make two harnesses' models interchangeable. Codex has no cheaper model, so GPT-6.1 Sol also takes routine work.
+Rank choices within the active harness; a shared tier does not make two harnesses' models interchangeable. Codex has no cheaper model, so GPT-6.2 Sol also takes routine work.
 
 ## Role defaults
 
 | Role | Claude Code selector, expected model, and effort | Codex model and effort | Cursor model selector |
 | --- | --- | --- | --- |
-| `collector` | `sonnet`, expect `claude-sonnet-5-5`, `medium` | `gpt-6.1-sol`, `low` | `composer-2.5` |
-| `runner` | `sonnet`, expect `claude-sonnet-5-5`, `medium` | `gpt-6.1-sol`, `low` | `grok-4.7-medium` |
-| `digester` | `opus`, expect `claude-opus-5-5`, `medium` | `gpt-6.1-sol`, `medium` | `grok-4.7-high` |
-| `implementer` | `opus`, expect `claude-opus-5-5`, `high` | `gpt-6.1-sol`, `high` | `grok-4.7-high` |
+| `collector` | `sonnet`, expect `claude-sonnet-5-5`, `medium` | `gpt-6.2-sol`, `low` | `composer-2.5` |
+| `runner` | `sonnet`, expect `claude-sonnet-5-5`, `medium` | `gpt-6.2-sol`, `low` | `grok-4.7-medium` |
+| `digester` | `opus`, expect `claude-opus-5-5`, `medium` | `gpt-6.2-sol`, `medium` | `grok-4.7-high` |
+| `implementer` | `opus`, expect `claude-opus-5-5`, `high` | `gpt-6.2-sol`, `high` | `grok-4.7-high` |
 
 Pass the effort where supported. Where Claude Code's native Agent tool takes no effort, it inherits the session's effort unless a custom agent definition sets one; estimate and record that inherited effort.
 
@@ -40,7 +40,7 @@ When the role default is unavailable:
 3. If the chain reaches the host's own model, stop and do the step inline, reporting it as inline because the fallback reached the host model. Match model identity, not tier: aliases, context-window suffixes and effort variants count as the same model, so Grok 4.7 Medium and High match. Use the host's runtime-confirmed model, or its requested model if unconfirmed. This stop applies only to fallbacks; the initial role-default dispatch uses the decision rule in `SKILL.md` step 3.
 4. Before dispatch, rerun that decision rule with the fallback's weights and speed. If no selectable choice still pays, do the step inline.
 
-The fallback keeps the role's capability limits and, where separately selectable, its effort; on Cursor, the fallback's selector sets the effort. For frontier fallbacks, expect `claude-fable-5-2` or `gpt-6-astra`; pass that exact ID where the tool accepts it, otherwise an exposed selector for that model.
+The fallback keeps the role's capability limits and, where separately selectable, its effort; on Cursor, the fallback's selector sets the effort. For frontier fallbacks, expect `claude-fable-5-2` or `gpt-6.2-astra`; pass that exact ID where the tool accepts it, otherwise an exposed selector for that model.
 
 ## Cost inputs
 
@@ -61,8 +61,8 @@ Token weights, in units of one Claude Sonnet 5.5 input token. Use the selected m
 | Claude Fable 5.2  | 4     | 5           | 0.1        | 20     |
 | Claude Opus 5.5   | 2     | 2.5         | 0.1        | 10     |
 | Claude Sonnet 5.5 | 1     | 1.25        | 0.1        | 5      |
-| GPT-6 Astra       | 5     | 6.25        | 0.5        | 25     |
-| GPT-6.1 Sol       | 1     | 1.25        | 0.05       | 5      |
+| GPT-6.2 Astra     | 4     | 5           | 0.2        | 20     |
+| GPT-6.2 Sol       | 1     | 1.25        | 0.05       | 5      |
 | Composer 2.5      | 0.25  | —           | 0.1        | 1.25   |
 | Grok 4.7          | 1     | —           | 0.25       | 3      |
 
