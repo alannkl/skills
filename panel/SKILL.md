@@ -50,7 +50,7 @@ An unspecified panel roster takes the first two models from the default pool; `r
 | Model | Harness | Effort |
 | --- | --- | --- |
 | Claude Fable 5.2 | Claude Code | `high` |
-| GPT-6.2 Astra | Codex | `high` |
+| GPT-6.3 Astra | Codex | `high` |
 | Gemini 4 Neon | Antigravity | `high` |
 | Claude Opus 5.5 | Claude Code | `high` |
 
