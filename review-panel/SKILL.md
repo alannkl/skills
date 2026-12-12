@@ -30,27 +30,27 @@ The parent, meaning this session's harness and model, always runs `code-review` 
 
 | Tier                 | Fresh voices                                                                                                    |
 | -------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `quick`              | the first strong rival                                                                                          |
-| `standard` (default) | first 3 from GPT-6.2 Sol, Claude Fable 5.2 (medium), Gemini 4 Neon, Claude Opus 5.5, skipping the parent's model |
-| `frontier`           | first 3 from Claude Fable 5.2, GPT-6.2 Astra, Gemini 4 Neon (xhigh), Claude Opus 5.5 (xhigh), skipping the parent's model |
+| `quick`              | the first rival                                                                                                         |
+| `standard` (default) | GPT-6.3 Astra (medium), Gemini 4 Neon, Claude Opus 5.5, skipping the parent's model                                     |
+| `frontier`           | first 3 from Claude Fable 5.2, GPT-6.3 Astra, Gemini 4 Neon (xhigh), Claude Opus 5.5 (xhigh), skipping the parent's model |
 
 Roster, in rank order within each tier:
 
 | Member           | Harness     | Tier     | Sibling          |
 | ---------------- | ----------- | -------- | ---------------- |
 | Claude Fable 5.2 | claude      | frontier | Claude Opus 5.5  |
-| GPT-6.2 Astra    | codex       | frontier | GPT-6.2 Sol      |
+| GPT-6.3 Astra    | codex       | frontier | GPT-6.2 Sol      |
 | GPT-6.2 Sol      | codex       | strong   | GPT-6.1 Terra    |
 | Claude Opus 5.5  | claude      | strong   | Claude Fable 5.2 |
 | Gemini 4 Neon    | antigravity | strong   | Gemini 4 Carbon  |
 | Grok 4.7         | cursor      | named    | GLM 5.3          |
 
-- **Strong rivals** are the strong members on harnesses other than the parent's, in rank order. With no other harness installed, fill the tier with the parent's sibling, then the **twin**: the parent's own model in a fresh context, skipping duplicates.
+- **First rival** is the first of `standard`'s voices on a harness other than the parent's. With no other harness installed, use the parent's sibling, or else the **twin**: the parent's own model in a fresh context.
 - `named` members join only when named.
 - A named member or stand-in matching the parent's model runs as its twin.
 - An unavailable member's sibling stands in, on the same harness.
 
-With an Opus 5.5 parent in a full environment, `quick` uses Sol, `standard` uses Sol, Fable (medium) and Neon, and `frontier` uses Fable, Astra and Neon (xhigh); `adversarial` runs each in both roles. Step 7 verification goes to the first strong rival or its stand-in, whatever the tier.
+With an Opus 5.5 parent in a full environment, `quick` uses Astra (medium), `standard` uses Astra (medium) and Neon, and `frontier` uses Fable, Astra and Neon (xhigh); `adversarial` runs each in both roles. Step 7 verification goes to the first rival or its stand-in, whatever the tier.
 
 Rules:
 
