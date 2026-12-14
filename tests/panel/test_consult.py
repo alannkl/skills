@@ -30,9 +30,11 @@ def consultation(harness='claude', web_args=()):
         plugin = root / 'adapter.py'
         plugin.write_text('import asyncio, json, sys\nfrom pathlib import Path\n'
                           'sys.path.insert(0, ' + repr(str(PACKAGE / 'scripts')) + ')\n'
-                          'from adapters.' + harness + ' import ' + harness.capitalize() + 'Adapter\n'
+                          'from adapters.spawn import SpawnAgentAdapter\n'
                           'from adapters.base import Handle, Terminal\n'
-                          'class Fixture(' + harness.capitalize() + 'Adapter):\n'
+                          'class Fixture(SpawnAgentAdapter):\n'
+                          '    def __init__(self):\n'
+                          '        super().__init__(' + repr(harness) + ')\n'
                           '    def note(self, kind, session, prompt, settings):\n'
                           '        root = Path(settings["cwd"]).parent\n'
                           '        with (root / "calls.jsonl").open("a") as stream:\n'
@@ -40,7 +42,7 @@ def consultation(harness='claude', web_args=()):
                           '        return (root / "mode").read_text() if (root / "mode").exists() else ""\n'
                           '    def start(self, prompt, settings):\n'
                           '        self.note("start", None, prompt, settings)\n'
-                          '        return super().start(prompt, settings)\n'
+                          '        return super().start(prompt, dict(settings, executable=' + repr(EXECUTABLE) + '))\n'
                           '    def resume(self, session, prompt, settings):\n'
                           '        mode = self.note("resume", session, prompt, settings)\n'
                           '        if mode:\n'
@@ -52,9 +54,7 @@ def consultation(harness='claude', web_args=()):
                           '                    return Terminal(session, block={"reply":"no text"}, exit_status=0, outcome="completed")\n'
                           '                return Terminal(session, exit_status=1, outcome=mode, error=mode)\n'
                           '            return Handle(completion=asyncio.create_task(reply()))\n'
-                          '        return super().resume(session, prompt, settings)\n'
-                          '    def command(self, session, settings):\n'
-                          '        return super().command(session, dict(settings, executable=' + repr(EXECUTABLE) + '))\n'
+                          '        return super().resume(session, prompt, dict(settings, executable=' + repr(EXECUTABLE) + '))\n'
                           'def create_adapter():\n    return Fixture()\n')
         base = ['--adapter', f'fixture={plugin}']
         run(*base, 'open', str(root / 'c'), '--harness', 'fixture', '--model', 'fixture', '--effort', 'high',
@@ -231,10 +231,14 @@ class ConsultBehavior(unittest.TestCase):
                 (root / 'repo').mkdir()
                 plugin = root / 'plugin.py'
                 plugin.write_text('import sys\nsys.path.insert(0, ' + repr(str(PACKAGE / "scripts")) + ')\n'
-                                  'from adapters.' + harness + ' import ' + harness.capitalize() + 'Adapter\n'
-                                  'class Fixture(' + harness.capitalize() + 'Adapter):\n'
-                                  '    def command(self, session_id, settings):\n'
-                                  '        return super().command(session_id, dict(settings, executable=' + repr(EXECUTABLE) + '))\n'
+                                  'from adapters.spawn import SpawnAgentAdapter\n'
+                                  'class Fixture(SpawnAgentAdapter):\n'
+                                  '    def __init__(self):\n'
+                                  '        super().__init__(' + repr(harness) + ')\n'
+                                  '    def start(self, prompt, settings):\n'
+                                  '        return super().start(prompt, dict(settings, executable=' + repr(EXECUTABLE) + '))\n'
+                                  '    def resume(self, session_id, prompt, settings):\n'
+                                  '        return super().resume(session_id, prompt, dict(settings, executable=' + repr(EXECUTABLE) + '))\n'
                                   'def create_adapter():\n    return Fixture()\n')
                 base = ['--adapter', f'fixture={plugin}']
                 effort = ['--effort', 'high']

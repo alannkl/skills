@@ -10,7 +10,7 @@ Choose between two modes:
 - **Consult:** the host does the work with advice from read-only consultants, three by default.
 - **Panel:** participants do the work while the host coordinates, using one of three presets: `independent-discussion`, `leader-members` or `flat-peers`.
 
-Web retrieval is on by default in both modes. For tasks restricted to supplied evidence, set `execution.web: false` in the panel roster or pass `--no-web` when opening a consultant. Both modes need Python 3.10+ on Linux or macOS and authenticated harness CLIs; no Python packages are required.
+Web retrieval is on by default in both modes. For tasks restricted to supplied evidence, set `execution.web: false` in the panel roster or pass `--no-web` when opening a consultant. Both modes need Python 3.10+ on Linux or macOS, authenticated harness CLIs, and the `spawn-agent` skill installed alongside `panel` (or passed with `--spawn-agent-dir` / `SPAWN_AGENT_DIR`); no Python packages are required.
 
 ## Keep the panel in the chat
 
@@ -52,12 +52,12 @@ An unspecified panel roster takes the first two models from the default pool; `r
 | Claude Fable 5.2 | Claude Code | `high` |
 | GPT-6.3 Astra | Codex | `high` |
 | Gemini 4 Neon | Antigravity | `high` |
-| Claude Opus 5.5 | Claude Code | `high` |
+| Claude Opus 5.5 | Antigravity (fallback Claude Code) | `high` |
 
 Cursor is bundled for explicit requests, defaulting to Grok 4.7 (`high`, set through the model ID).
 
 1. Preserve explicit user choices and apply task-specific model restrictions only within their stated scope. When a harness is named without a model or effort, fill missing fields from its first pool entry, or Grok 4.7 for Cursor.
-2. Resolve exact model identifiers for the installed harness and current account from current model listings or account availability evidence, consulting current official vendor guidance when identifiers or capability are unclear. If a preferred model is unavailable, choose that harness's most capable available model for general reasoning and coding, ranked by current model descriptions rather than names or speed/cost defaults; apply the same rule to other requested harnesses. Never select a Claude model on Antigravity, or a GPT or Claude model on Cursor, even as a fallback; those run on Codex and Claude Code. Report fallbacks and reasons, or unresolved availability or ranking, before launch; never invent an identifier.
+2. Resolve exact model identifiers for the installed harness and current account from current model listings or account availability evidence, consulting current official vendor guidance when identifiers or capability are unclear. For any Claude model Antigravity supports (such as Opus or Sonnet), prefer Antigravity first and fall back to Claude Code when Antigravity is unavailable, out of usage, or incompatible with the run's settings (such as web disabled). If an Antigravity Claude turn fails at runtime with `error_kind: "quota_exhausted"` and `had_activity: false`, fall back to a fresh Claude Code session within existing authorization (or confirm/reset if outside the approved roster); if `had_activity` is `true`, reconcile state before replaying. Run other Claude models on Claude Code. Never select a GPT or Claude model on Cursor, even as a fallback; those run on Codex, Antigravity, or Claude Code. If a preferred model is unavailable on its eligible harness(es), choose that harness's most capable available model for general reasoning and coding, ranked by current model descriptions rather than names or speed/cost defaults; apply the same rule to other requested harnesses. Report fallbacks and reasons, or unresolved availability or ranking, before launch; never invent an identifier.
 3. Set `high` explicitly where supported. If effort control exists but lacks `high`, disclose the supported choices and resolve effort before launch. Report harnesses without effort control.
 
 ## Deliver the current answer

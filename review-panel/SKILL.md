@@ -41,14 +41,15 @@ Roster, in rank order within each tier:
 | Claude Fable 5.2 | claude      | frontier | Claude Opus 5.5  |
 | GPT-6.3 Astra    | codex       | frontier | GPT-6.2 Sol      |
 | GPT-6.2 Sol      | codex       | strong   | GPT-6.1 Terra    |
-| Claude Opus 5.5  | claude      | strong   | Claude Fable 5.2 |
+| Claude Opus 5.5  | antigravity (fallback claude) | strong   | Claude Fable 5.2 |
 | Gemini 4 Neon    | antigravity | strong   | Gemini 4 Carbon  |
 | Grok 4.7         | cursor      | named    | GLM 5.3          |
 
-- **First rival** is the first of `standard`'s voices on a harness other than the parent's. With no other harness installed, use the parent's sibling, or else the **twin**: the parent's own model in a fresh context.
+- **First rival** is the first of `standard`'s voices (skipping the parent's model) with an eligible harness other than the parent's, run on that alternate harness (so an Antigravity parent without Codex can run Claude Opus 5.5 on `claude`). With no usable rival harness, use the parent's sibling, or else the **twin**: the parent's own model in a fresh context.
+- **Claude routing.** For any Claude model Antigravity supports (such as Opus or Sonnet), try `antigravity` first and fall back to `claude` if `agy` is unavailable, out of usage, or incompatible with the run's settings (such as `--no-web`), before sibling substitution; run other Claude models on `claude`. If a pre-turn `antigravity` run fails with `quota_exhausted` (`had_activity: false`), rerun fresh on `claude` and report the substitution; if `had_activity` is `true`, reconcile before replaying. Never select GPT or Claude models on `cursor`.
 - `named` members join only when named.
 - A named member or stand-in matching the parent's model runs as its twin.
-- An unavailable member's sibling stands in, on the same harness.
+- An unavailable member's sibling stands in after exhausting the member's own eligible harnesses.
 
 With an Opus 5.5 parent in a full environment, `quick` uses Astra (medium), `standard` uses Astra (medium) and Neon, and `frontier` uses Fable, Astra and Neon (xhigh); `adversarial` runs each in both roles. Step 7 verification goes to the first rival or its stand-in, whatever the tier.
 
@@ -57,8 +58,8 @@ Rules:
 - `adversarial-review` runs only in fresh contexts, never in the parent context. A member named twice runs as two separate fresh contexts.
 - **Effort.** Every fresh voice runs at one effort per run: high, or the level the user names. An effort set in a tier holds unless the user names that member's. If a stand-in lacks the requested effort, use its highest supported effort. A member selected twice by a tier or stand-in runs once. Cursor takes effort through the model ID, such as `grok-4.7-high`. The parent voice keeps the session's own effort.
 - **Missing member.** When a tier or user-named member is unavailable with no stand-in, stop and recommend a composition built from the available members. Proceed only after the user chooses. Sibling and twin stand-ins need no confirmation.
-- Route a voice whose model runs on the parent's own harness through the harness's builtin subagent tool if it has one; route every other voice through `spawn-agent`. Either way, pass the reviewing skill's `SKILL.md` path in the prompt as its charter. Tell the voice to perform the review itself, without spawning agents or invoking `review-panel`.
-- The user may name members beyond the roster: any harness or model the environment can run. For a harness `spawn-agent` has no reference for, run a headless CLI session by that harness's own conventions (its `--help` is the source of truth); if it cannot be run, treat it as a missing member.
+- Route a voice through the parent harness's built-in subagent tool when it runs on the parent's harness and that tool supports the requested model and effort; route every other voice through `spawn-agent` (`run.py --mode read-only`, passing `--read-dir` for any diff or brief directory outside the repo). Either way, pass the reviewing skill's `SKILL.md` path in the prompt as its charter. Tell the voice to perform the review itself, without spawning agents or invoking `review-panel`.
+- The user may name members beyond the roster: any harness or model the environment can run. For a harness `spawn-agent` does not support, run a headless CLI session by that harness's own conventions (its `--help` is the source of truth); if it cannot be run, treat it as a missing member.
 - Before launching, report the resolved scope, the intent from the brief, and the panel composition to the user. Report and continue; do not wait for approval.
 - Send every voice the same scope and brief verbatim. Launch the fresh voices in parallel and run the parent pass while they work. Collect every report unedited; do not soften or pre-judge findings. On a re-run over the same scope, pass the previous run's final report to every voice as prior findings.
 

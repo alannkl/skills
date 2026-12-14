@@ -32,26 +32,43 @@ class ReadonlyEvidence(unittest.TestCase):
 
 
     def test_native_readonly_boundaries_survive_resume(self):
-        """Given default permissions, when native adapters start and resume, then participants get their full tool set, Codex can write only its working and scratch directories, and the frozen evidence stays read-only on disk."""
+        """Given default permissions, when bundled adapters start and resume through spawn-agent, then participants get full tools, Codex can write only its working and scratch directories, and the frozen evidence stays read-only on disk."""
+        executable = str(Path(__file__).resolve().with_name('harness_fixture.py'))
         capabilities = ExecutionPolicy({}, ['a', 'b'], 'a').capabilities()
-        settings = {'model': 'fixture', 'cwd': '/tmp/evidence', 'capabilities': capabilities, 'scratch_dir': '/tmp/scratch'}
-        for name, adapter in production_adapters().items():
-            start, session = adapter.command(None, settings)
-            resume, _ = adapter.command(session or 'existing-session', settings)
-            if name == 'codex':
-                self.assertEqual(start[start.index('--sandbox') + 1], 'workspace-write')
-                self.assertIn('sandbox_mode="workspace-write"', resume)
-                self.assertTrue(all('sandbox_workspace_write.writable_roots=["/tmp/scratch"]' in argv for argv in (start, resume)))
-                self.assertTrue(all('approval_policy="never"' in argv for argv in (start, resume)))
-            elif name == 'antigravity':
-                for argv in (start, resume):
-                    self.assertEqual(argv[argv.index('--mode') + 1], 'accept-edits')
-                    perms = json.loads(argv[argv.index('--settings') + 1])['permissions']
-                    self.assertIn('write_file(/tmp/evidence)', perms['allow'])
-                    self.assertIn('write_file(/tmp/scratch)', perms['allow'])
-                    self.assertIn('command(*)', perms['allow'])
-            elif name == 'cursor':
-                self.assertTrue(all('--force' in argv and argv[argv.index('--add-dir') + 1] == '/tmp/scratch' for argv in (start, resume)))
-            else:
-                self.assertTrue(all('--tools' not in argv for argv in (start, resume)))
-            self.assertFalse(any('bypass' in argument for argument in start + resume))
+
+        async def scenario(root):
+            evidence = Path(root, 'evidence')
+            scratch = Path(root, 'scratch')
+            evidence.mkdir()
+            scratch.mkdir()
+            for name, adapter in production_adapters().items():
+                base = {'model': 'fixture', 'cwd': str(evidence), 'capabilities': capabilities,
+                        'scratch_dir': str(scratch), 'executable': executable}
+                first_dir = Path(root, f'{name}-start')
+                resume_dir = Path(root, f'{name}-resume')
+                r1 = await adapter.start('hi', dict(base, attempt_dir=str(first_dir))).completion
+                self.assertEqual(r1.outcome, 'completed', r1.error)
+                r2 = await adapter.resume(r1.session_id, 'hi again', dict(base, attempt_dir=str(resume_dir))).completion
+                self.assertEqual(r2.outcome, 'completed', r2.error)
+                start = json.loads((first_dir / 'command.json').read_text())['argv']
+                resume = json.loads((resume_dir / 'command.json').read_text())['argv']
+                if name == 'codex':
+                    self.assertEqual(start[start.index('--sandbox') + 1], 'workspace-write')
+                    self.assertIn('sandbox_mode="workspace-write"', resume)
+                    expected_root = f'sandbox_workspace_write.writable_roots={json.dumps([str(scratch)])}'
+                    self.assertTrue(all(expected_root in argv for argv in (start, resume)))
+                    self.assertTrue(all('approval_policy="never"' in argv for argv in (start, resume)))
+                elif name == 'antigravity':
+                    for argv in (start, resume):
+                        self.assertEqual(argv[argv.index('--mode') + 1], 'accept-edits')
+                        perms = json.loads(argv[argv.index('--settings') + 1])['permissions']
+                        self.assertIn(f'write_file({evidence})', perms['allow'])
+                        self.assertIn(f'write_file({scratch})', perms['allow'])
+                        self.assertIn('command(*)', perms['allow'])
+                elif name == 'cursor':
+                    self.assertTrue(all('--force' in argv and argv[argv.index('--add-dir') + 1] == str(scratch) for argv in (start, resume)))
+                else:
+                    self.assertTrue(all('--tools' not in argv for argv in (start, resume)))
+                self.assertFalse(any('bypass' in argument for argument in start + resume))
+
+        self.run_scenario(scenario)

@@ -47,16 +47,25 @@ class FailureBoundaries(unittest.TestCase):
 
 
     def test_native_permission_denial_blocks(self):
-        """Given a native denied tool followed by a plausible final answer, when normalized, then report blocked rather than accepting the answer."""
+        """Given a native denied tool followed by a plausible final answer, when recovered through spawn-agent, then report blocked rather than accepting the answer."""
+        import tempfile
+        from adapters.base import atomic_json
 
-        for denied in ({'type':'error','error':{'code':'permission_denied'}},
-                       {'type':'item.completed','item':{'type':'command_execution','status':'declined'}},
-                       {'type':'item.completed','item':{'type':'command_execution','status':'failed','aggregated_output':'Command rejected by policy'}}):
-            events = [{'type':'thread.started','thread_id':'s'}, denied,
-                      {'type':'item.completed','item':{'type':'agent_message','text':'{"text":"all good"}'}},
-                      {'type':'turn.completed'}]
-            result = production_adapters()['codex'].parse('\n'.join(json.dumps(e) for e in events),0,'s')
-            self.assertEqual(result.outcome,'blocked')
+        with tempfile.TemporaryDirectory() as root:
+            for idx, denied in enumerate((
+                {'type': 'error', 'error': {'code': 'permission_denied'}},
+                {'type': 'item.completed', 'item': {'type': 'command_execution', 'status': 'declined'}},
+                {'type': 'item.completed', 'item': {'type': 'command_execution', 'status': 'failed', 'aggregated_output': 'Command rejected by policy'}},
+            )):
+                attempt = Path(root, f'case-{idx}')
+                attempt.mkdir()
+                events = [{'type': 'thread.started', 'thread_id': 's'}, denied,
+                          {'type': 'item.completed', 'item': {'type': 'agent_message', 'text': '{"text":"all good"}'}},
+                          {'type': 'turn.completed'}]
+                (attempt / 'stdout').write_text('\n'.join(json.dumps(e) for e in events))
+                atomic_json(attempt / 'exit.json', {'exit_status': 0, 'session_id': 's', 'harness': 'codex', 'schema_required': True})
+                result = production_adapters()['codex'].recover(attempt)
+                self.assertEqual(result.outcome, 'blocked')
 
 
     def test_completed_handle_cancel_avoids_stale_pid(self):
@@ -66,7 +75,7 @@ class FailureBoundaries(unittest.TestCase):
             completion = asyncio.create_task(asyncio.sleep(0))
             await completion
             handle = Handle(completion=completion,process=SimpleNamespace(pid=12345,returncode=0))
-            with patch('adapters.base.os.killpg') as kill:
+            with patch('adapters.spawn.os.killpg') as kill:
                 self.assertTrue(await production_adapters()['claude'].cancel(handle))
                 kill.assert_not_called()
         self.run_scenario(scenario)
