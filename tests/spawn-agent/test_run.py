@@ -796,6 +796,27 @@ class SpawnAgentProtocol(unittest.TestCase):
         report = json.loads(proc.stdout)
         self.assertEqual(report['structured_output'], {'ok': True, 'keys': ['keys', 'ok']})
 
+    def test_antigravity_omits_deprecated_unsandboxed_and_ignores_stale_structured_output(self):
+        """Antigravity commands omit deprecated unsandboxed(*) and ignore stale structured_output without --schema."""
+        adapter = get_adapter('antigravity')
+        for mode in ('read-only', 'full'):
+            cmd, _ = adapter.command(None, {'model': 'claude-sonnet-5-5-low', 'cwd': str(self.tmp), 'mode': mode, 'lean': True})
+            settings_raw = cmd[cmd.index('--settings') + 1]
+            self.assertNotIn('unsandboxed', settings_raw)
+
+        stream = '\n'.join([
+            json.dumps({'event': 'init', 'conversation_id': 'c-resume', 'init': {'model': 'claude-sonnet-5-5-low'}}),
+            json.dumps({'event': 'step_update', 'step_update': {'conversation_id': 'c-resume', 'step_type': 'agent_response', 'text_delta': 'APPLE\n'}}),
+            json.dumps({'event': 'result', 'result': {
+                'conversation_id': 'c-resume', 'status': 'SUCCESS', 'response': 'APPLE\n',
+                'structured_output': {'reply': 'STALE_TURN_1'}, 'num_turns': 2, 'usage': {},
+            }}),
+        ])
+        parsed = adapter.parse(stream, 0, 'c-resume', schema_required=False)
+        self.assertEqual(parsed.outcome, 'completed')
+        self.assertEqual(parsed.text, 'APPLE\n')
+        self.assertIsNone(parsed.structured_output)
+
 
 if __name__ == '__main__':
     unittest.main()

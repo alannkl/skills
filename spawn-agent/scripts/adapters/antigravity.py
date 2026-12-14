@@ -70,7 +70,7 @@ class AntigravityAdapter(HarnessAdapter):
             allow.append(f"write_file({settings['cwd']})")
             if settings.get('scratch_dir'):
                 allow.append(f"write_file({settings['scratch_dir']})")
-            allow += ['command(*)', 'unsandboxed(*)', 'read_url(*)'] + extra_allows
+            allow += ['command(*)', 'read_url(*)'] + extra_allows
             command += ['--settings', json.dumps({'permissions': {'allow': allow}}, ensure_ascii=False)]
         elif mode == 'edit':
             command += ['--mode', 'accept-edits']
@@ -83,7 +83,7 @@ class AntigravityAdapter(HarnessAdapter):
             allow += ['read_url(*)'] + extra_allows
             permissions = {
                 'allow': allow,
-                'deny': ['write_file(*)', 'command(*)', 'unsandboxed(*)', 'execute_url(*)', 'download_url(*)', 'mcp(*)'],
+                'deny': ['write_file(*)', 'command(*)', 'execute_url(*)', 'download_url(*)', 'mcp(*)'],
             }
             command += ['--settings', json.dumps({'permissions': permissions}, ensure_ascii=False)]
 
@@ -290,4 +290,4 @@ class AntigravityAdapter(HarnessAdapter):
                     block = inner
             result.structured_output = block
         else:
-            result.structured_output = structured_output if isinstance(structured_output, dict) else None
+            result.structured_output = None

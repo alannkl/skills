@@ -255,8 +255,7 @@ class ClaudeAdapter(HarnessAdapter):
                     raise ValueError('structured output must be an object')
                 result.structured_output = block
             else:
-                so = data.get('structured_output')
-                result.structured_output = so if isinstance(so, dict) else None
+                result.structured_output = None
             result.outcome = 'completed'
         except (ValueError, KeyError, TypeError) as exc:
             result.error = f'Malformed Claude output: {exc}'
