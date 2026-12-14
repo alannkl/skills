@@ -38,6 +38,9 @@ class Terminal:
     usage: dict = field(default_factory=dict)
     outcome: str = 'failed'
     error: str = ''
+    error_kind: str | None = None
+    had_activity: bool = False
+    confirmed_inactive: bool | None = None
 
 
 @dataclass

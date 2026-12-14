@@ -15,7 +15,7 @@ Use the implementer only when you will read its whole diff, and have its work or
 
 - Use the harness's native subagent tool by default, with the table's agent type and the model and effort from `references/models.md`, following its availability fallbacks. Compare the expected model with the record's runtime-confirmed model.
 - On Claude Code, state every rule the collector needs in its work order and name the files it must read in full.
-- Use the harness's headless CLI only when it has no native subagent tool. Load `spawn-agent` and request lean mode. Pass the role's model and effort, limit tools to its listed capability, and use read-only mode for collectors and digesters where available. Put the full work order in the prompt.
+- Use the harness's headless CLI only when it has no native subagent tool. Load `spawn-agent` and invoke `run.py` with `--lean`, the role's model and effort, and capabilities chosen from that harness's reference: `--mode read-only` for collectors and digesters; `--mode edit` with `--allow` on Claude or Antigravity and `--mode edit` without `--allow` on Codex for runners and implementers (on Cursor, obtain explicit authorization before `--mode full` or keep the step inline, since Cursor lacks `edit` and `--allow`). Pass `--no-web` whenever the work order withholds web access, or pick a harness that supports it. Put the full work order in the prompt.
 
 ## Work order
 

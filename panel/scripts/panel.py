@@ -54,7 +54,7 @@ async def execute(args):
         raise ValueError('--continue and --reopen require --follow-up FILE; --follow-up is only for these operations')
     if args.stop:
         return stop_panel(args.stop)
-    adapters = production_adapters(args.adapter)
+    adapters = production_adapters(args.adapter, spawn_agent_dir=args.spawn_agent_dir)
     if args.recover:
         return recover_run(args.recover, adapters)
     checkpoint = host_input if args.pause_between_rounds else None
@@ -99,6 +99,8 @@ def main():
     parser.add_argument('roster', nargs='?', help='JSON roster; source is relative to this file')
     parser.add_argument('--adapter', action='append', default=[], metavar='NAME=FILE',
                         help='Register a trusted Python adapter exporting create_adapter(); repeat to add harnesses')
+    parser.add_argument('--spawn-agent-dir', metavar='DIR',
+                        help='Path to the installed spawn-agent skill directory (overrides SPAWN_AGENT_DIR and auto-discovery)')
     parser.add_argument('--run-dir', help='New directory outside source and skill; default: unique temporary directory')
     parser.add_argument('--max-cycles', type=int, help='Draft/review cycle cap per discussion, including brief changes; default 3, or the saved value with --continue or --reopen')
     parser.add_argument('--idle-seconds', type=float, help='Kill an invocation after this long without new output, and cap each check; default: each harness\'s own window (Claude 300, Codex, Antigravity and Cursor 600), or the saved value with --continue or --reopen')

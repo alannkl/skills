@@ -108,8 +108,12 @@ async def turn(root, manifest, prompt, timeout, adapters):
             settings['attempt_dir'] = details['attempt'] = str(attempt)
             continue
         if result.outcome != 'completed':
-            return dict(details, ok=False, error=result.error or result.outcome,
-                        indeterminate=result.outcome == 'indeterminate')
+            failure = dict(details, ok=False, error=result.error or result.outcome,
+                           indeterminate=result.outcome == 'indeterminate',
+                           had_activity=result.had_activity)
+            if result.error_kind:
+                failure['error_kind'] = result.error_kind
+            return failure
         if session and result.session_id != session:
             return dict(details, ok=False, error='consultant returned a different session')
         manifest['session_id'] = result.session_id
@@ -164,6 +168,10 @@ async def ask(args, adapters, *, reopen=False):
             raise ValueError('Consultation has no saved session to reopen; start a new consultation explicitly')
     elif manifest['status'] != 'open':
         raise ValueError('Consultation is closed; use reopen with a question to resume its saved session')
+    if manifest['harness'] not in adapters:
+        raise ValueError(f"Unknown harness: {manifest['harness']}")
+    if hasattr(adapters[manifest['harness']], 'check'):
+        adapters[manifest['harness']].check(dict(manifest['settings'], capabilities={'web': manifest['web']}))
     manifest['read_dirs'] = sorted(set(manifest['read_dirs']) | {str(Path(d).resolve()) for d in args.read})
     question = Path(args.question).read_text()
     prompt = compose(question, manifest['read_dirs'], args.attach)
@@ -186,6 +194,8 @@ def close(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--adapter', action='append', default=[], metavar='NAME=FILE', help='Register a trusted adapter module')
+    parser.add_argument('--spawn-agent-dir', metavar='DIR',
+                        help='Path to the installed spawn-agent skill directory (overrides SPAWN_AGENT_DIR and auto-discovery)')
     commands = parser.add_subparsers(dest='command', required=True)
     opener = commands.add_parser('open', help='Start a consultant session with a brief')
     opener.add_argument('directory', help='New directory for this consultation')
@@ -209,7 +219,7 @@ def main(argv=None):
     closer.add_argument('directory')
     args = parser.parse_args(argv)
     try:
-        adapters = production_adapters(args.adapter)
+        adapters = production_adapters(args.adapter, spawn_agent_dir=args.spawn_agent_dir)
         with writer(args.directory, create=args.command == 'open'):
             if args.command == 'open':
                 outcome = asyncio.run(open_consultation(args, adapters))

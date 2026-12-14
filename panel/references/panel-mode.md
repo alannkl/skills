@@ -142,7 +142,7 @@ Checks record commands, expected and actual exit codes, stdout, stderr and hashe
 
 For acceptance tests participants must not edit, run a script from the immutable source snapshot against the verification working directory.
 
-The Claude, Codex and Antigravity adapters accept `model`, `effort` and an optional trusted `executable`; Cursor accepts `model` and `executable`, with effort set through the model ID. Claude also accepts `max_turns`, `max_budget_usd` and `prompt_cache_ttl` (`5m` or `1h`), which sets `CLAUDE_CODE_PROMPT_CACHE_TTL` for that participant's process only. `FORCE_PROMPT_CACHING_5M` in the runner's environment overrides it, and the adapter then prints a warning to stderr; a one-hour cache costs more to write and pays off when a participant's turns are more than five minutes apart. Codex and Antigravity reject unsupported bounds. All four retain existing authentication and billing settings.
+The runner delegates bundled harnesses (`claude`, `codex`, `antigravity`, `cursor`) to `spawn-agent/scripts/run.py` as a subprocess; pass `--spawn-agent-dir DIR` (or set `SPAWN_AGENT_DIR`) when `spawn-agent` is not installed beside `panel`. The Claude, Codex and Antigravity adapters accept `model`, `effort` and an optional trusted `executable`; Cursor accepts `model` and `executable`, with effort set through the model ID. Claude also accepts `max_turns`, `max_budget_usd` and `prompt_cache_ttl` (`5m` or `1h`), which sets `CLAUDE_CODE_PROMPT_CACHE_TTL` for that participant's process only. `FORCE_PROMPT_CACHING_5M` in the runner's environment overrides it, and the adapter then prints a warning to stderr; a one-hour cache costs more to write and pays off when a participant's turns are more than five minutes apart. Codex and Antigravity reject unsupported bounds. All four retain existing authentication and billing settings.
 
 Claude uses native `auto` without interactive permission prompts and no `--tools` restriction; `web: false` disallows the web tools. Subagents inherit the participant's tool set. Native policy assesses shell operations without a runner command allowlist. Consultants keep a read-only set: file reads, skills, subagents and web when enabled. Declare source and check directories with `--add-dir`; add peer snapshot access after reveal and retain it on resume. The adapter also grants `~/.claude/skills` and `~/.agents/skills` where they exist, so participants, consultants and their subagents can read installed skills, such as `delegate` and `constitution`, and their reference files. Put complex or Unicode-bearing shell programs in scratch script files to avoid parsing errors. Directory grants follow [Claude permission rules](https://code.claude.com/docs/en/permissions#working-directories).
 
@@ -234,7 +234,7 @@ After a crash, use `python3 scripts/panel.py --recover /absolute/run-directory`.
 
 ## Additional harnesses
 
-The engine uses adapter instances. Claude Code, Codex, Antigravity and Cursor are bundled; other CLIs need adapters translating their launch, resume, permission and output conventions.
+The engine uses adapter instances. Claude Code, Codex, Antigravity and Cursor are wired through `spawn-agent/scripts/run.py`; other CLIs need adapters translating their launch, resume, permission and output conventions.
 
 Register a trusted local adapter module without editing the runner:
 

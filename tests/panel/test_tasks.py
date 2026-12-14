@@ -165,40 +165,49 @@ class TaskBehavior(unittest.TestCase):
 
 
     def test_task_permissions_persist(self):
-        """Given research or implementation participants, when resuming, then preserve web/read/write/command grants and each participant's working directory."""
+        """Given research or implementation participants, when resuming through spawn-agent, then preserve web/read/write/command grants and each participant's working directory."""
+        executable = str(Path(__file__).resolve().with_name('harness_fixture.py'))
 
-        for kind in ('research', 'implementation'):
-            task = ExecutionPolicy({'workspace': 'edit', 'web': False, 'checks': [[sys.executable, '-m', 'unittest']]} if kind == 'implementation' else {'web': True}, ['a', 'b'], 'a')
-            for name, adapter in production_adapters().items():
-                settings = {'model': 'fixture', 'cwd': '/tmp/workspace', 'capabilities': task.capabilities()}
-                if name in ('antigravity', 'cursor'):
-                    if kind == 'implementation':
+        async def scenario(root):
+            work = Path(root, 'workspace')
+            work.mkdir()
+            for kind in ('research', 'implementation'):
+                task = ExecutionPolicy({'workspace': 'edit', 'web': False, 'checks': [[sys.executable, '-m', 'unittest']]} if kind == 'implementation' else {'web': True}, ['a', 'b'], 'a')
+                for name, adapter in production_adapters().items():
+                    base = {'model': 'fixture', 'cwd': str(work), 'capabilities': task.capabilities(), 'executable': executable}
+                    if name in ('antigravity', 'cursor') and kind == 'implementation':
                         with self.assertRaises(ValueError, msg=f'{name} cannot disable web search'):
-                            adapter.command(None, settings)
+                            adapter.check(base)
                         continue
-                    for argv in (adapter.command(None, settings)[0], adapter.command('existing', settings)[0]):
-                        if name == 'antigravity':
+                    d1, d2 = Path(root, f'{kind}-{name}-1'), Path(root, f'{kind}-{name}-2')
+                    r1 = await adapter.start('hi', dict(base, attempt_dir=str(d1))).completion
+                    self.assertEqual(r1.outcome, 'completed', r1.error)
+                    r2 = await adapter.resume(r1.session_id, 'hi2', dict(base, attempt_dir=str(d2))).completion
+                    self.assertEqual(r2.outcome, 'completed', r2.error)
+                    first = json.loads((d1 / 'command.json').read_text())['argv']
+                    resumed = json.loads((d2 / 'command.json').read_text())['argv']
+                    if name == 'antigravity':
+                        for argv in (first, resumed):
                             self.assertEqual(argv[argv.index('--mode') + 1], 'accept-edits')
                             perms = json.loads(argv[argv.index('--settings') + 1])['permissions']
-                            self.assertIn('write_file(/tmp/workspace)', perms['allow'])
+                            self.assertIn(f'write_file({work})', perms['allow'])
                             self.assertIn('command(*)', perms['allow'])
-                        else:
+                    elif name == 'cursor':
+                        for argv in (first, resumed):
                             self.assertIn('--force', argv)
-                            self.assertEqual(argv[argv.index('--workspace') + 1], '/tmp/workspace')
-                    continue
-                first, session = adapter.command(None, settings)
-                resumed, _ = adapter.command(session or 'existing', settings)
-                if name == 'claude':
-                    self.assertNotIn('--tools', first + resumed)
-                    for argv in (first, resumed):
-                        blocked = argv[argv.index('--disallowedTools') + 1:] if '--disallowedTools' in argv else []
-                        self.assertEqual('WebSearch' in blocked, kind == 'implementation')
-                else:
-                    self.assertEqual('web_search="live"' in resumed, kind == 'research')
-                    mode = 'workspace-write'
-                    self.assertEqual(first[first.index('--sandbox') + 1], mode)
-                    self.assertIn('sandbox_mode="' + mode + '"', resumed)
-                    self.assertNotIn('--cd', resumed)
+                            self.assertEqual(argv[argv.index('--workspace') + 1], str(work))
+                    elif name == 'claude':
+                        self.assertNotIn('--tools', first + resumed)
+                        for argv in (first, resumed):
+                            blocked = argv[argv.index('--disallowedTools') + 1:] if '--disallowedTools' in argv else []
+                            self.assertEqual('WebSearch' in blocked, kind == 'implementation')
+                    else:
+                        self.assertEqual('web_search="live"' in resumed, kind == 'research')
+                        self.assertEqual(first[first.index('--sandbox') + 1], 'workspace-write')
+                        self.assertIn('sandbox_mode="workspace-write"', resumed)
+                        self.assertNotIn('--cd', resumed)
+
+        self.run_scenario(scenario)
 
 
     def test_web_off_unsupported_harnesses_fail_before_setup(self):
@@ -278,28 +287,42 @@ class TaskBehavior(unittest.TestCase):
 
 
 class LiveRegression(unittest.TestCase):
+    run_scenario = test_panel.PanelBehavior.run_scenario
+
     def test_native_auto_permissions(self):
-        """Given any task kind, when agents launch or resume, then Claude uses native auto and Codex never prompts, while task tool/sandbox boundaries remain."""
-        for kind in ('research', 'implementation'):
-            config = {'workspace': 'edit', 'checks': [['python3', 'verify.py']]} if kind == 'implementation' else {'web': True}
-            task = ExecutionPolicy(config, ['a', 'b'], 'a')
-            for name, adapter in production_adapters().items():
-                settings = {'model': 'fixture', 'cwd': '/tmp/workspace', 'capabilities': task.capabilities()}
-                command, session = adapter.command(None, settings)
-                resumed, _ = adapter.command(session or 'existing', settings)
-                for argv in (command, resumed):
-                    self.assertFalse(any('bypass' in argument for argument in argv))
-                    if name == 'claude':
-                        self.assertEqual(argv[argv.index('--permission-mode') + 1], 'auto')
-                        self.assertEqual(argv[argv.index('--permission-prompts') + 1], 'none')
-                        self.assertFalse(any(argument.startswith('Bash(') for argument in argv))
-                    elif name == 'antigravity':
-                        self.assertEqual(argv[argv.index('--mode') + 1], 'accept-edits')
-                        self.assertNotIn('--dangerously-skip-permissions', argv)
-                    elif name == 'cursor':
-                        self.assertIn('--force', argv)
-                    else:
-                        self.assertIn('approval_policy="never"', argv)
+        """Given any task kind, when agents launch or resume through spawn-agent, then Claude uses native auto and Codex never prompts, while task tool/sandbox boundaries remain."""
+        executable = str(Path(__file__).resolve().with_name('harness_fixture.py'))
+
+        async def scenario(root):
+            work = Path(root, 'workspace')
+            work.mkdir()
+            for kind in ('research', 'implementation'):
+                config = {'workspace': 'edit', 'checks': [['python3', 'verify.py']]} if kind == 'implementation' else {'web': True}
+                task = ExecutionPolicy(config, ['a', 'b'], 'a')
+                for name, adapter in production_adapters().items():
+                    base = {'model': 'fixture', 'cwd': str(work), 'capabilities': task.capabilities(), 'executable': executable}
+                    d1, d2 = Path(root, f'{kind}-{name}-1'), Path(root, f'{kind}-{name}-2')
+                    r1 = await adapter.start('hi', dict(base, attempt_dir=str(d1))).completion
+                    self.assertEqual(r1.outcome, 'completed', r1.error)
+                    r2 = await adapter.resume(r1.session_id, 'hi2', dict(base, attempt_dir=str(d2))).completion
+                    self.assertEqual(r2.outcome, 'completed', r2.error)
+                    command = json.loads((d1 / 'command.json').read_text())['argv']
+                    resumed = json.loads((d2 / 'command.json').read_text())['argv']
+                    for argv in (command, resumed):
+                        self.assertFalse(any('bypass' in argument for argument in argv))
+                        if name == 'claude':
+                            self.assertEqual(argv[argv.index('--permission-mode') + 1], 'auto')
+                            self.assertEqual(argv[argv.index('--permission-prompts') + 1], 'none')
+                            self.assertFalse(any(argument.startswith('Bash(') for argument in argv))
+                        elif name == 'antigravity':
+                            self.assertEqual(argv[argv.index('--mode') + 1], 'accept-edits')
+                            self.assertNotIn('--dangerously-skip-permissions', argv)
+                        elif name == 'cursor':
+                            self.assertIn('--force', argv)
+                        else:
+                            self.assertIn('approval_policy="never"', argv)
+
+        self.run_scenario(scenario)
 
 
 
@@ -330,9 +353,17 @@ class ArtifactAccess(unittest.TestCase):
                     previous = current
                 critique = next(i for i in own if i['phase'] == 'critique')
                 self.assertTrue(any('/participants/' + ('bert' if pid != 'bert' else 'ada') + '/' in d for d in critique['read_directories']))
-            settings = {'model': 'fixture', 'read_dirs': ['/tmp/source-evidence', '/tmp/check-evidence']}
-            command, session = production_adapters()['claude'].command(None, settings)
-            resumed, _ = production_adapters()['claude'].command(session, settings)
+            executable = str(Path(__file__).resolve().with_name('harness_fixture.py'))
+            claude = production_adapters()['claude']
+            base = {'model': 'fixture', 'cwd': root, 'executable': executable,
+                    'read_dirs': ['/tmp/source-evidence', '/tmp/check-evidence']}
+            d1, d2 = Path(root, 'c1'), Path(root, 'c2')
+            r1 = await claude.start('hi', dict(base, attempt_dir=str(d1))).completion
+            self.assertEqual(r1.outcome, 'completed', r1.error)
+            r2 = await claude.resume(r1.session_id, 'hi2', dict(base, attempt_dir=str(d2))).completion
+            self.assertEqual(r2.outcome, 'completed', r2.error)
+            command = json.loads((d1 / 'command.json').read_text())['argv']
+            resumed = json.loads((d2 / 'command.json').read_text())['argv']
             for value in ('--add-dir', '/tmp/source-evidence', '/tmp/check-evidence'):
                 self.assertIn(value, command)
                 self.assertIn(value, resumed)

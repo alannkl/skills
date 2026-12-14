@@ -10,6 +10,9 @@ import time
 import uuid
 
 args = sys.argv[1:]
+if args[:3] == ['mcp', 'list', '--json']:
+    print('[]')
+    sys.exit(0)
 raw = sys.stdin.read()
 if '--trust' in args:
     # Cursor receives the schema in its prompt.
@@ -56,9 +59,12 @@ if 'PANEL_INPUT\n' in raw:
     payload = json.loads(raw.split('PANEL_INPUT\n')[1])
     pid, phase = payload['participant_id'], payload['phase']
     block = {'participant_id': pid, 'kind': 'review' if phase == 'review' else 'candidate' if phase == 'draft' else 'contribution',
-             'text': 'Bounded design proposal', 'messages': []}
+             'text': 'Bounded design proposal', 'messages': [], 'data': '{}' if 'exec' in args else {}}
     if phase == 'assign':
         block['assignments'] = {p['id']: 'Investigate role' for p in payload['roster']}
+    if phase == 'responsibilities':
+        block['integrator'] = None
+        block['integrator_reason'] = ''
     if phase == 'review':
         block.update(revision=payload['candidate']['revision'], content_hash=payload['candidate']['content_hash'],
                      decision='approve', reasons=['All criteria addressed'], assumptions=[], blocking_objections=[])

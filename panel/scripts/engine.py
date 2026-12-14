@@ -527,7 +527,8 @@ class Panel:
                     retry_reason = 'Saved session unavailable; starting fresh with visible history'
                     continue
                 # A killed or invalid turn keeps its session; resume it once to finish rather than dropping the work.
-                if block is None and attempt == 1 and result.outcome != 'blocked' and self.people[pid]['session_id'] and not self.stop.is_set():
+                non_retryable = result.outcome == 'blocked' or result.error_kind in ('quota_exhausted', 'authentication', 'unsupported_capability')
+                if block is None and attempt == 1 and not non_retryable and self.people[pid]['session_id'] and not self.stop.is_set():
                     retry_reason = self.terminal_error(dispatch) or 'no valid result'
                     prompt = RETRY_NOTICE.format(reason=retry_reason) + prompt
                     continue

@@ -94,6 +94,9 @@ def continue_panel(run_dir, brief, adapters, host_input=None, limits=None, *, re
         if manifest.get('candidate') and result_hash(manifest['candidate']) != manifest['candidate']['content_hash']:
             raise ValueError('Previous result changed; restore its evidence before continuing')
         panel = restore_panel(records, manifest, adapters, host_input)
+        for person in panel.people.values():
+            if hasattr(adapters[person['harness']], 'check'):
+                adapters[person['harness']].check(dict(person.get('settings', {}), capabilities=panel.execution.capabilities()))
         manifest['limits'] = revised_limits(panel, manifest['limits'], limits)
         set_limits(panel, manifest['limits'])
         archive = records.root / 'reports' / f"discussion-{manifest.get('discussion', 1)}.json"
