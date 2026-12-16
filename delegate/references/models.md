@@ -61,7 +61,7 @@ Token weights, in units of one Claude Sonnet 5.5 input token. Use the selected m
 | ----------------- | ----- | ----------- | ---------- | ------ |
 | Claude Fable 5.2  | 4     | 5           | 0.1        | 20     |
 | Claude Opus 5.5   | 2     | 2.5         | 0.1        | 10     |
-| Claude Sonnet 5.5 | 1     | 1.25        | 0.1        | 5      |
+| Claude Sonnet 5.5 | 1     | 1.25        | 0.05       | 5      |
 | GPT-6.3 Astra     | 4     | 5           | 0.2        | 20     |
 | GPT-6.2 Sol       | 1     | 1.25        | 0.05       | 5      |
 | Composer 2.5      | 0.25  | —           | 0.1        | 1.25   |
@@ -75,9 +75,9 @@ Estimate each unknown rate from the model's capability tier with the table below
 
 | Tier     | Multiplier | Input | Cache write | Cache read | Output |
 | -------- | ---------- | ----- | ----------- | ---------- | ------ |
-| Frontier | 4          | 4     | 5           | 0.4        | 20     |
-| Strong   | 2          | 2     | 2.5         | 0.2        | 10     |
-| Routine  | 1          | 1     | 1.25        | 0.1        | 5      |
+| Frontier | 4          | 4     | 5           | 0.2        | 20     |
+| Strong   | 2          | 2     | 2.5         | 0.1        | 10     |
+| Routine  | 1          | 1     | 1.25        | 0.05       | 5      |
 
 ## Example
 
@@ -85,8 +85,8 @@ Extract the configuration keys from a 30,000-token reference on Claude Code, wit
 
 | Path                                                                                                                  | Main on Fable 5.2                                                            | Main on Sonnet 5.5                                                         |
 | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Inline: read 30,000 tokens as cache write, then re-read them as cache read on 20 turns                                | 150,000 + 60,000 = 210,000                                                   | 37,500 + 60,000 = 97,500                                                   |
-| Delegated: start-up, delegate read, delegate reply, then the work order, record, re-reads, spot check, and retry risk | 70,000 + 37,500 + 7,500 + 8,000 + 7,500 + 3,800 + 10,000 + 12,000 = 156,300  | 70,000 + 37,500 + 7,500 + 2,000 + 1,900 + 3,800 + 2,500 + 12,000 = 137,200 |
+| Inline: read 30,000 tokens as cache write, then re-read them as cache read on 20 turns                                | 150,000 + 60,000 = 210,000                                                   | 37,500 + 30,000 = 67,500                                                   |
+| Delegated: start-up, delegate read, delegate reply, then the work order, record, re-reads, spot check, and retry risk | 70,000 + 37,500 + 7,500 + 8,000 + 7,500 + 3,800 + 10,000 + 12,000 = 156,300  | 70,000 + 37,500 + 7,500 + 2,000 + 1,900 + 1,900 + 2,500 + 12,000 = 135,300 |
 | Decision                                                                                                              | delegate                                                                     | inline                                                                     |
 
 The main agent's tier decides: the same step pays on Fable and does not on Sonnet.
