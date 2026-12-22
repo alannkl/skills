@@ -31,27 +31,27 @@ The parent, meaning this session's harness and model, always runs `code-review` 
 | Tier                 | Fresh voices                                                                                                    |
 | -------------------- | --------------------------------------------------------------------------------------------------------------- |
 | `quick`              | the first rival                                                                                                         |
-| `standard` (default) | GPT-6.3 Astra (medium), Gemini 4 Neon, Claude Opus 5.5, skipping the parent's model                                     |
-| `frontier`           | first 3 from Claude Fable 5.2, GPT-6.3 Astra, Gemini 4 Neon (xhigh), Claude Opus 5.5 (xhigh), skipping the parent's model |
+| `standard` (default) | GPT-6.3 Astra (medium), Gemini 4 Neon, Claude Opus 5.6, skipping the parent's model                                     |
+| `frontier`           | first 3 from Claude Fable 5.2, GPT-6.3 Astra, Gemini 4 Neon (xhigh), Claude Opus 5.6 (xhigh), skipping the parent's model |
 
 Roster, in rank order within each tier:
 
 | Member           | Harness     | Tier     | Sibling          |
 | ---------------- | ----------- | -------- | ---------------- |
-| Claude Fable 5.2 | claude      | frontier | Claude Opus 5.5  |
+| Claude Fable 5.2 | claude      | frontier | Claude Opus 5.6  |
 | GPT-6.3 Astra    | codex       | frontier | GPT-6.2 Sol      |
 | GPT-6.2 Sol      | codex       | strong   | GPT-6.1 Terra    |
-| Claude Opus 5.5  | antigravity (fallback claude) | strong   | Claude Fable 5.2 |
+| Claude Opus 5.6  | antigravity (fallback claude) | strong   | Claude Fable 5.2 |
 | Gemini 4 Neon    | antigravity | strong   | Gemini 4 Carbon  |
 | Grok 4.7         | cursor      | named    | GLM 5.3          |
 
-- **First rival** is the first of `standard`'s voices (skipping the parent's model) with an eligible harness other than the parent's, run on that alternate harness (so an Antigravity parent without Codex can run Claude Opus 5.5 on `claude`). With no usable rival harness, use the parent's sibling, or else the **twin**: the parent's own model in a fresh context.
+- **First rival** is the first of `standard`'s voices (skipping the parent's model) with an eligible harness other than the parent's, run on that alternate harness (so an Antigravity parent without Codex can run Claude Opus 5.6 on `claude`). With no usable rival harness, use the parent's sibling, or else the **twin**: the parent's own model in a fresh context.
 - **Claude routing.** For any Claude model Antigravity supports (such as Opus or Sonnet), try `antigravity` first and fall back to `claude` if `agy` is unavailable, out of usage, or incompatible with the run's settings (such as `--no-web`), before sibling substitution; run other Claude models on `claude`. If a pre-turn `antigravity` run fails with `quota_exhausted` (`had_activity: false`), rerun fresh on `claude` and report the substitution; if `had_activity` is `true`, reconcile before replaying. Never select GPT or Claude models on `cursor`.
 - `named` members join only when named.
 - A named member or stand-in matching the parent's model runs as its twin.
 - An unavailable member's sibling stands in after exhausting the member's own eligible harnesses.
 
-With an Opus 5.5 parent in a full environment, `quick` uses Astra (medium), `standard` uses Astra (medium) and Neon, and `frontier` uses Fable, Astra and Neon (xhigh); `adversarial` runs each in both roles. Step 7 verification goes to the first rival or its stand-in, whatever the tier.
+With an Opus 5.6 parent in a full environment, `quick` uses Astra (medium), `standard` uses Astra (medium) and Neon, and `frontier` uses Fable, Astra and Neon (xhigh); `adversarial` runs each in both roles. Step 7 verification goes to the first rival or its stand-in, whatever the tier.
 
 Rules:
 

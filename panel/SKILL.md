@@ -52,7 +52,7 @@ An unspecified panel roster takes the first two models from the default pool; `r
 | Claude Fable 5.2 | Claude Code | `high` |
 | GPT-6.3 Astra | Codex | `high` |
 | Gemini 4 Neon | Antigravity | `high` |
-| Claude Opus 5.5 | Antigravity (fallback Claude Code) | `high` |
+| Claude Opus 5.6 | Antigravity (fallback Claude Code) | `high` |
 
 Cursor is bundled for explicit requests, defaulting to Grok 4.7 (`high`, set through the model ID).
 
