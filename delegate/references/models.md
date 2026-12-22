@@ -1,12 +1,12 @@
 # Model tiers and cost inputs
 
-Opinionated working preferences as of 2026-12-16, not benchmark results. When the supported models change, review the tier placements against observed results on each role's tasks, update the defaults, fallback order and the cost weights under Cost inputs, then refresh the date. A model's name alone does not establish its tier.
+Opinionated working preferences as of 2026-12-22, not benchmark results. When the supported models change, review the tier placements against observed results on each role's tasks, update the defaults, fallback order and the cost weights under Cost inputs, then refresh the date. A model's name alone does not establish its tier.
 
 ## Capability tiers
 
 | Harness | Frontier | Strong | Routine |
 | --- | --- | --- | --- |
-| Claude Code | Claude Fable 5.2 | Claude Opus 5.5 | Claude Sonnet 5.5 |
+| Claude Code | Claude Fable 5.2 | Claude Opus 5.6 | Claude Sonnet 5.5 |
 | Codex | GPT-6.3 Astra | GPT-6.2 Sol | No separate default |
 | Cursor | No default | Grok 4.7 High; Grok 4.7 Medium | Composer 2.5 |
 | Antigravity | Gemini 4 Neon XHigh | Gemini 4 Neon | Gemini 4 Hydrogen |
@@ -21,8 +21,8 @@ Rank choices within the active harness; a shared tier does not make two harnesse
 | --- | --- | --- | --- | --- |
 | `collector` | `sonnet`, expect `claude-sonnet-5-5`, `medium` | `gpt-6.2-sol`, `low` | `composer-2.5` | `gemini-4-hydrogen-medium` |
 | `runner` | `sonnet`, expect `claude-sonnet-5-5`, `medium` | `gpt-6.2-sol`, `low` | `grok-4.7-medium` | `gemini-4-hydrogen-medium` |
-| `digester` | `opus`, expect `claude-opus-5-5`, `medium` | `gpt-6.2-sol`, `medium` | `grok-4.7-high` | `gemini-4-neon-medium` |
-| `implementer` | `opus`, expect `claude-opus-5-5`, `high` | `gpt-6.3-astra`, `medium` | `grok-4.7-high` | `gemini-4-neon-high` |
+| `digester` | `opus`, expect `claude-opus-5-6`, `medium` | `gpt-6.2-sol`, `medium` | `grok-4.7-high` | `gemini-4-neon-medium` |
+| `implementer` | `opus`, expect `claude-opus-5-6`, `high` | `gpt-6.3-astra`, `medium` | `grok-4.7-high` | `gemini-4-neon-high` |
 
 Pass the effort where supported. Where Claude Code's native Agent tool takes no effort, it inherits the session's effort unless a custom agent definition sets one; estimate and record that inherited effort.
 
@@ -60,7 +60,7 @@ Token weights, in units of one Claude Sonnet 5.5 input token. Use the selected m
 | Model             | Input | Cache write | Cache read | Output |
 | ----------------- | ----- | ----------- | ---------- | ------ |
 | Claude Fable 5.2  | 4     | 5           | 0.1        | 20     |
-| Claude Opus 5.5   | 2     | 2.5         | 0.1        | 10     |
+| Claude Opus 5.6   | 2     | 2.5         | 0.1        | 10     |
 | Claude Sonnet 5.5 | 1     | 1.25        | 0.05       | 5      |
 | GPT-6.3 Astra     | 4     | 5           | 0.2        | 20     |
 | GPT-6.2 Sol       | 1     | 1.25        | 0.05       | 5      |

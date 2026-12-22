@@ -422,7 +422,7 @@ class SpawnAgentProtocol(unittest.TestCase):
         # Pre-turn quota error -> quota_exhausted, had_activity=False (safe to fall back)
         err_pre = json.dumps({'event': 'result', 'result': {
             'conversation_id': 's1', 'status': 'ERROR', 'response': '',
-            'error': 'Quota exceeded: out of usage for claude-opus-5-5', 'num_turns': 0,
+            'error': 'Quota exceeded: out of usage for claude-opus-5-6', 'num_turns': 0,
         }})
         code, report, _ = self.parse_via_cli('antigravity', err_pre, exit_code=1, stderr='Quota exceeded\n')
         self.assertEqual(code, 1)
