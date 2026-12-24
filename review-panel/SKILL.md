@@ -60,7 +60,7 @@ Roster, in rank order within each tier:
 - **First rival** is the first of `standard`'s voices, skipping the parent's family, whose harness is not the parent's. With no usable rival harness, use the parent's sibling, or else the **twin**: the parent's own model in a fresh context.
 - **Harness limits.** Claude models run on `claude`; `antigravity` runs one only when the user asks. Never select GPT or Claude models on `cursor`.
 - `named` members join only when named.
-- A named member or stand-in matching the parent's family runs as its twin.
+- A named member or stand-in matching the parent's family runs as its twin; a version the user pinned runs as pinned.
 - An unavailable member's sibling stands in. When a voice's run fails, follow step 5 of `spawn-agent`'s `SKILL.md`; a member that still cannot run is unavailable.
 
 With an Opus parent in a full environment, `quick` uses Astra (medium), `standard` uses Astra (medium) and Neon, and `frontier` uses Fable, Astra and Neon (xhigh); `adversarial` runs each in both roles. Step 7 verification goes to the first rival or its stand-in, whatever the tier.
@@ -68,7 +68,7 @@ With an Opus parent in a full environment, `quick` uses Astra (medium), `standar
 Rules:
 
 - `adversarial-review` runs only in fresh contexts, never in the parent context. A member named twice runs as two separate fresh contexts.
-- **Effort.** Every fresh voice runs at one effort per run: high, or the level the user names. An effort set in a tier is a default that holds unless the user names that member's. The family rule covers a missing level. A member selected twice by a tier or stand-in runs once. The parent voice keeps the session's own effort.
+- **Effort.** The most specific choice wins: the user's level for a member, the user's level for the run, the level set in the tier, then `high`. The family rule covers a missing level. A member selected twice by a tier or stand-in runs once. The parent voice keeps the session's own effort.
 - **Missing member.** When a tier or user-named member is unavailable with no stand-in, stop and recommend a composition built from the available members. Proceed only after the user chooses. Sibling and twin stand-ins need no confirmation.
 - Route a voice through the parent harness's built-in subagent tool when it runs on the parent's harness and that tool supports the requested model and effort; route every other voice through `spawn-agent` (`run.py --mode read-only`, passing `--read-dir` for evidence outside the repo). Either way, pass the reviewing skill's `SKILL.md` path in the prompt as its charter. Tell the voice to perform the review itself, without spawning agents or invoking `review-panel`.
 - The user may name members beyond the roster: any harness or model the environment can run. For a harness `spawn-agent` does not support, run a headless CLI session by that harness's own conventions (its `--help` is the source of truth); if it cannot be run, treat it as a missing member.
