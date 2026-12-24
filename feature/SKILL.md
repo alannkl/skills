@@ -11,7 +11,7 @@ Take the goal in the argument, else the conversation, from direction to an open,
 
 ## Record
 
-In `session.md`, record each provisional decision as it arises, triage deferrals and rejections included. Keep a Run state block there from the panel's opening, updated at each stage boundary and stop: stage, approved plan revision, panel directory and status, PR URL, last reviewed commit, open verification results. Resume from it when the user returns; after compaction, reload this skill and resume from it.
+At the panel's opening, create `session.md` at `plans/{yyyy-mm-dd}-{slug}/session.md` or in the repo's established planning location; `grill-to-plan` reuses it. In it, record each provisional decision as it arises, triage deferrals and rejections included. Keep a Run state block there from the start, updated at each stage boundary and stop: stage, approved plan revision, panel directory and status, PR URL, last reviewed commit, open verification results. Resume from it when the user returns; after compaction, reload this skill and resume from it.
 
 ## Authority
 
