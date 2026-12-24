@@ -7,7 +7,8 @@ from .base import DENIAL_PATTERN, HarnessAdapter, RunResult, structured
 
 SKILL_ROOTS = ('~/.agents/skills', '~/.gemini/skills', '~/.claude/skills')
 AGY_READ_ONLY_ALLOW_PATTERN = re.compile(r'^(?:read_file|read_url)\([^)]+\)$')
-# The init event lists tools a read-only session cannot use, so the model tries them unless told.
+# The init event lists tools a read-only session cannot use, so the model tries them unless told. It also calls the
+# file reader view_file; the name that works is read_file.
 READ_ONLY_NOTICE = (
     '\n\nRunner notice: this session has no shell, file search or directory listing, even if such tools are listed. '
     'A command call is denied and voids the run. Read files by path with read_file; the web stays available. '
