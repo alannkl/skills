@@ -88,7 +88,7 @@ class Repo:
         index = Path(self.root, self.git("rev-parse", "--git-path", "index"))
         self.index = Path(self.scratch.name, "index")
         if index.exists():
-            shutil.copyfile(index, self.index)
+            shutil.copy2(index, self.index)  # Git compares the index's own timestamp to find same-instant edits
 
     def run(self, *args, check=True):
         env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}

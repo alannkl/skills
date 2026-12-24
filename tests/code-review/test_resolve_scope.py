@@ -198,6 +198,23 @@ class ResolveScope(unittest.TestCase):
                     if not scope:
                         self.assertEqual(result["rung"], expected)
 
+    def test_same_size_edit_in_the_same_instant_as_the_index_is_found(self):
+        """Given an edit that keeps a file's size and shares its cached timestamp with the index, when the default, worktree and HEAD scopes are resolved, then each still reports it."""
+        self.two_commits_ahead()
+        self.repo.git("config", "core.trustctime", "false")
+        tracked, index = self.repo.root / "a.txt", self.repo.root / ".git" / "index"
+        moment = 1_700_000_000
+        original = tracked.read_text()
+        os.utime(tracked, (moment, moment))
+        self.repo.git("update-index", "--refresh")
+        tracked.write_text(original.swapcase() if original.swapcase() != original else "x" * (len(original) - 1) + "\n")
+        os.utime(tracked, (moment, moment))
+        os.utime(index, (moment, moment))
+        self.assertIn("a.txt", self.repo.git("diff-files", "--name-only"))
+        self.assertEqual(self.resolve()[1]["rung"], "worktree")
+        self.assertIn("a.txt", self.paths(self.resolve("--scope", "worktree")[1]))
+        self.assertEqual([e["path"] for e in self.resolve("--scope", "HEAD")[1]["excluded"]], ["a.txt"])
+
     def test_head_not_checked_out_excludes_nothing(self):
         """Given a dirty tree, when the scope's head is another commit, then the unrelated local edits are not listed."""
         self.two_commits_ahead()
