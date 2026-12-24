@@ -24,15 +24,16 @@ Unless the user specifies a drafter, write into `drafter` the ID of the first Co
 
 ### Roster file
 
-A panel roster specifies participants, coordination roles, optional evidence and execution settings. Replace the model placeholders with resolved identifiers:
+A panel roster specifies participants, coordination roles, optional evidence and execution settings. Replace the model placeholders with resolved identifiers. This one runs under `leader-members`:
 
 ```json
 {
   "source": "evidence",
   "execution": {"web": true},
+  "leader": "a",
   "drafter": "b",
   "participants": [
-    {"id": "a", "role": "member", "harness": "claude", "settings": {"model": "YOUR_CLAUDE_MODEL", "effort": "high"}},
+    {"id": "a", "role": "leader", "harness": "claude", "settings": {"model": "YOUR_CLAUDE_MODEL", "effort": "high"}},
     {"id": "b", "role": "member", "harness": "codex", "settings": {"model": "YOUR_CODEX_MODEL", "effort": "high"}}
   ]
 }
@@ -65,11 +66,11 @@ For round-by-round decisions, use `--pause-between-rounds` and send host decisio
 
 ## Host view
 
-During a routed panel assignment, the host coordinates and is not a participant: the participant count excludes it, and the roster does not set its model. Keep the opening brief to goal, scope, evidence and criteria so opening contributions stay independent. After the reveal, the host may add its own opinion under a `Host view (non-binding)` heading, sent as a brief revision at a round boundary or inside a follow-up file. Participants treat it as evidence to challenge; approval stays with the roster. At delivery, the host may add its own dissent as a host comment, separate from the panel outcome.
+During a routed panel assignment, the host coordinates, does no pass of its own and is not a participant: the participant count excludes it, and the roster does not set its model. Keep the opening brief to goal, scope, evidence and criteria so opening contributions stay independent. After the reveal, the host may add its own opinion under a `Host view (non-binding)` heading, sent as a brief revision at a round boundary or inside a follow-up file. Participants treat it as evidence to challenge; approval stays with the roster. At delivery, the host may add its own dissent as a host comment, separate from the panel outcome.
 
 ## Deliver
 
-Read `report.json` first. Report the outcome and artifact paths, link this answer's `discussion_report`, retain the active panel record and yield for the next user message. Report unresolved continuation failures as blockers instead of silently answering alone. A turn blocked by a native permission denial still keeps its contribution in `report.json` under `failures[].result.raw_text`: relay it as an unapproved contribution and report the outcome as `incomplete`.
+Read `report.json` first. Report the outcome, artifact paths and any `permission_notices`, which list tool denials by participant and turn even when the turn succeeded; `models` gives each participant's requested model and the exact ID a Claude alias was pinned to, else null. Link this answer's `discussion_report`, retain the active panel record and yield for the next user message. Report unresolved continuation failures as blockers instead of silently answering alone. A turn blocked by a native permission denial still keeps its contribution in `report.json` under `failures[].result.raw_text`: relay it as an unapproved contribution and report the outcome as `incomplete`.
 
 - `agreed`: every required reviewer accepted this exact result and the selected verification policy passed.
 - `disagreement`: bounded rounds ended with objections; the result is unapproved.
@@ -99,7 +100,7 @@ Participants get their harness's full tool set in every mode, including shell, f
 
 For read-only evidence, set optional `source` to a directory of selected files; relative paths resolve against the roster file. The runner creates a read-only snapshot, or an empty evidence directory when `source` is omitted for brief-only or web work.
 
-For repository evidence or working copies, select `repository` and an explicit `base_revision` instead of `source`:
+For repository evidence or working copies, select `repository` and an explicit `base_revision` instead of `source`. This roster runs under `flat-peers`:
 
 ```json
 {

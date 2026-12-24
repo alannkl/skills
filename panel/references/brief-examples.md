@@ -2,7 +2,7 @@
 
 Adapt these examples' goals, evidence, deliverables and acceptance criteria to the user's request. The runner does not load them.
 
-In consult mode, put the task context in the brief, then ask for objections or review; `references/consult-mode.md` sets which consultations to run and when they are complete.
+In consult mode, put the task context in the brief, then ask the first question; `references/consult-mode.md` sets which consultations to run and when they are complete.
 
 ## Consultation examples
 
@@ -12,11 +12,11 @@ User request: "Ask Fable whether this retry policy risks duplicate payments." Gi
 
 ### Approach
 
-The host is comparing two queueing approaches under the supplied service constraints. It plans to assess ordering, failure recovery, throughput and operating cost, then recommend one approach. Before it starts, challenge that plan: identify missing criteria, assumptions, risks and alternatives. Acceptance: the plan can produce a recommendation supported by the supplied constraints and identify any experiments still needed.
+The host is comparing two queueing approaches under the supplied service constraints. It plans to assess ordering, failure recovery, throughput and operating cost, then recommend one approach. Before it starts, challenge that approach: identify missing criteria, assumptions, risks and alternatives. Acceptance: the approach can produce a recommendation supported by the supplied constraints and identify any experiments still needed.
 
 ### Deliverable
 
-The host's proposed queueing recommendation and evidence are attached. Review them against the service constraints and the criteria above. Identify unsupported claims, missed failure scenarios and reasons an alternative would fit better. State explicitly if there are no material findings. Acceptance: the recommendation addresses all four criteria and identifies remaining uncertainty.
+The host's proposed queueing recommendation and evidence are attached. Review them against the service constraints and the criteria above. Identify unsupported claims, missed failure scenarios and reasons an alternative would fit better. List as objections only what would make the recommendation wrong or unsafe, and everything else under notes; state explicitly if there are no objections. Acceptance: the recommendation addresses all four criteria and identifies remaining uncertainty.
 
 ## Compare alternatives
 
@@ -54,10 +54,11 @@ User decision: the shared document addresses communication for any audience. Rev
 
 In panel mode, resume the saved participants with `panel.py`, passing the active directory to `--continue` and this brief file to `--follow-up`.
 
-In consult mode, write the routed follow-up as a question whose content follows its purpose under Consultations in `references/consult-mode.md`, and resume each saved consultation:
+In consult mode, write the routed follow-up as a question whose content follows its purpose under Consultations in `references/consult-mode.md`, and send it to the saved consultations:
 
 ```bash
-python3 scripts/consult.py ask /absolute/consult/astra --question /absolute/follow-up.md
+python3 scripts/consult.py round /absolute/consult/astra /absolute/consult/fable \
+  --question /absolute/follow-up.md
 ```
 
 See Consultant commands in `references/consult-mode.md` for attachments and access settings.

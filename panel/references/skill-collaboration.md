@@ -13,9 +13,9 @@ In panel mode, the preset allocates the current stage: the leader assigns comple
 
 ## Consult mode
 
-The host executes the selected skill and maintains its work product, consulting under `references/consult-mode.md`. After the first delivered answer, apply the routing rule under Keep the panel in the chat in `SKILL.md`; a stage boundary alone adds no consultation requirement.
+The host executes the selected skill and maintains its work product, consulting under `references/consult-mode.md`. After the first delivered answer, apply the routing rule under Keep the panel in the chat in `SKILL.md`; a stage boundary alone adds no consultation requirement and ends no loop of rounds.
 
-For routed follow-ups, `consult.py ask` each saved consultation, putting relevant user answers, corrections, stage context and new evidence in the question.
+For routed follow-ups, send the saved consultations one `consult.py round`, putting relevant user answers, corrections, stage context and new evidence in the question.
 
 ## When the skill needs user input
 
@@ -33,7 +33,7 @@ Panel participants propose questions and analyze answers through the host, witho
 
 Maintain one shared work product and decision record, using prescribed artifacts where applicable. For a routed panel assignment, the integrator combines contributions and required reviewers check the same final result against the brief and skill requirements.
 
-Complete the skill only when all required stages and decisions are resolved or explicitly deferred under its rules. Deliver one output in the required format, identifying unresolved work. Completing the selected skill leaves the consultants or panel active for later questions in this chat.
+Complete the skill only when all required stages and decisions are resolved or explicitly deferred under its rules, and any consult-mode loop has ended. Deliver one output in the required format, identifying unresolved work. Completing the selected skill leaves the consultants or panel active for later questions in this chat.
 
 ## Using the current runner
 
