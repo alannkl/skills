@@ -376,9 +376,19 @@ async def open_consultation(args, adapters, package):
         settings['effort'] = args.effort
     if hasattr(adapters[args.harness], 'check'):
         adapters[args.harness].check(dict(settings, capabilities={'web': args.web}))
+    replaced = Path(args.replaces).resolve() if args.replaces else None
+    if replaced:
+        if replaced.parent != root.parent:
+            raise ValueError('A replacement is kept in the same consultation directory as the consultant it replaces')
+        with ExitStack() as reading:
+            problem = hold_shared_lock(replaced, reading) or unsettled_answer(replaced)
+        if problem:
+            raise ValueError(f'{replaced.name} cannot be replaced: {problem}')
     (root / 'work').mkdir(parents=True, exist_ok=True)
     manifest = {'version': 1, 'harness': args.harness, 'settings': settings, 'web': args.web,
                 'read_dirs': package.read_dirs, 'session_id': None, 'turns': 0, 'status': 'open'}
+    if replaced:
+        manifest['replaces'] = str(replaced)
     return await turn(root, manifest, package, None, args.timeout, adapters)
 
 
@@ -454,34 +464,76 @@ def hold_shared_lock(root, held):
         return f'unusable consultation: {exc}'
 
 
+def sign_off_attempts(root):
+    """The manifest and every logged sign-off attempt; raises when the records cannot be trusted to be complete."""
+    _, manifest = load(root)
+    log = read_log(root)
+    if len(log) < manifest['turns'] - bool(manifest.get('pending_turn')):
+        raise ValueError('its log lacks a finished turn')
+    if not all(isinstance(logged, dict) for logged in log):
+        raise ValueError('its log holds something other than turns')
+    return manifest, [logged for logged in log if 'sign_off' in logged]
+
+
+def valid_decision(attempt):
+    """approve or object when a completed, usable turn gave it in full, else None."""
+    signed = attempt['sign_off']
+    decision, objections = signed.get('decision'), signed.get('blocking_objections')
+    if attempt.get('ok') is not True or attempt.get('status') != 'completed' or attempt.get('unapproved'):
+        return None
+    if decision == 'approve' and objections == [] or decision == 'object' and objections and isinstance(objections, list):
+        return decision
+    return None
+
+
+# Failures that end a turn before the consultant has answered, whatever text the harness left.
+UNANSWERED = ('quota_exhausted', 'authentication', 'unsupported_capability', 'timed_out', 'session_unavailable')
+
+
+def unsettled_answer(root):
+    """Why a consultant cannot be replaced: it objected, or left an answer that may hold an objection. None when it can."""
+    try:
+        manifest, attempts = sign_off_attempts(root)
+        if manifest.get('pending_sign_off'):
+            return 'its latest sign-off attempt is unfinished and may hold an objection'
+        for attempt in reversed(attempts):
+            decision = valid_decision(attempt)
+            if decision:
+                return 'its last decision is an objection' if decision == 'object' else None
+            if attempt.get('error_kind') not in UNANSWERED and left_text(attempt):
+                return 'a sign-off attempt without a valid decision left an answer that may hold an objection'
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        return f'unusable consultation: {exc}'
+    return None
+
+
+def left_text(attempt):
+    terminal = Path(attempt['attempt']) / 'terminal.json'
+    saved = json.loads(terminal.read_text()) if terminal.exists() else {}
+    return bool(str(attempt.get('text') or saved.get('text') or '').strip() or saved.get('structured_output'))
+
+
 def sign_off_status(root, sha256, problem):
     """Whether the latest sign-off attempt on record approves this version; anything else gets a reason."""
     entry = {'consultant': root.name, 'directory': str(root), 'turn': None, 'decision': None, 'sha256': None}
     if problem:
         return dict(entry, reason=problem)
     try:
-        _, manifest = load(root)
-        log = read_log(root)
-        if len(log) < manifest['turns'] - bool(manifest.get('pending_turn')):
-            raise ValueError('its log lacks a finished turn')
-        if not all(isinstance(logged, dict) for logged in log):
-            raise ValueError('its log holds something other than turns')
+        manifest, attempts = sign_off_attempts(root)
         if manifest.get('pending_sign_off'):
             return dict(entry, turn=manifest.get('pending_turn'), sha256=manifest['pending_sign_off'],
                         reason='latest sign-off attempt is unfinished')
-        attempts = [logged for logged in log if 'sign_off' in logged]
         if not attempts:
             return dict(entry, reason='no sign-off attempt')
         latest, signed = attempts[-1], attempts[-1]['sign_off']
         entry.update(turn=latest['turn'], sha256=signed['sha256'],
                      roster=[Path(directory) for logged in attempts for directory in logged['sign_off'].get('roster', [])])
-        decision, objections = signed.get('decision'), signed.get('blocking_objections')
+        decision = valid_decision(latest)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         return dict(entry, reason=f'unusable consultation: {exc}')
-    completed = latest.get('ok') is True and latest.get('status') == 'completed' and not latest.get('unapproved')
-    if completed and decision == 'approve' and objections == []:
+    if decision == 'approve':
         reason = None if signed['sha256'] == sha256 else 'approved a different version of the file'
-    elif completed and decision == 'object' and objections and isinstance(objections, list):
+    elif decision == 'object':
         reason = 'objects' if signed['sha256'] == sha256 else 'objects to a different version of the file'
     else:
         return dict(entry, reason='latest sign-off attempt gave no valid decision; its log.jsonl entry holds the diagnostic')
@@ -504,6 +556,21 @@ def siblings(roots):
             for child in parent.iterdir() if os.path.isfile(child / 'consult.json')} - set(roots)
 
 
+def replacements(listed):
+    """Each unlisted consultant that a listed one replaces, directly or through others, with the one that replaced it."""
+    replaced_by, waiting = {}, list(listed)
+    while waiting:
+        root = waiting.pop()
+        try:
+            named = load(root)[1].get('replaces')
+        except (OSError, ValueError):
+            named = None
+        if named and Path(named) not in replaced_by and Path(named) not in listed:
+            replaced_by[Path(named)] = root
+            waiting.append(Path(named))
+    return replaced_by
+
+
 def check_sign_off(args):
     path = Path(args.file).resolve()
     sha256 = digest(path.read_bytes())
@@ -514,13 +581,18 @@ def check_sign_off(args):
         consultants = [sign_off_status(root, sha256, problems[root]) for root in listed]
         # Everyone ever asked counts, so neither a shorter list nor a later round without a dissenter passes as unanimous.
         rosters = {directory for entry in consultants for directory in entry.pop('roster', [])} - set(listed)
+        replaced_by = replacements(listed)
         for root in sorted(rosters | siblings(listed)):
             with ExitStack() as reading:
                 problem = hold_shared_lock(root, reading)
                 if root in rosters or asked_to_sign(root):
                     left_out = sign_off_status(root, sha256, problem)
                     left_out.pop('roster', None)
-                    consultants.append(dict(left_out, reason='left out of this check, though asked to sign off earlier'))
+                    reason = 'left out of this check, though asked to sign off earlier'
+                    if root in replaced_by:
+                        left_out['replaced_by'] = replaced_by[root].name
+                        reason = problem or unsettled_answer(root)
+                    consultants.append(dict(left_out, reason=reason))
         try:
             changed = digest(path.read_bytes()) != sha256
         except OSError:
@@ -552,6 +624,8 @@ def main(argv=None):
     opener.add_argument('--web', action=argparse.BooleanOptionalAction, default=True,
                         help='Allow web retrieval (default: enabled; --no-web disables it)')
     opener.add_argument('--brief', required=True, help='File with the task context and the first question')
+    opener.add_argument('--replaces', metavar='DIR', help='Consultation this one stands in for at sign-off; refused when that '
+                                                         'consultant objected or left an answer that may hold an objection')
     asker = commands.add_parser('ask', help='Ask the same session another question')
     asker.add_argument('directory')
     asker.add_argument('--question', required=True, help='File with the question and any new context')
@@ -571,7 +645,8 @@ def main(argv=None):
         sub.add_argument('--timeout', type=float, default=600, help='Seconds before the turn is cancelled; default 600')
     checker = commands.add_parser('check-sign-off',
                                   help="Exit 0 only when every consultant's latest sign-off attempt approves the file as it is now and nobody "
-                                       "asked to sign with them, or under the same consultation directory, is left out, else 1")
+                                       "asked to sign with them, or under the same consultation directory, is left out or "
+                                       "unreplaced, else 1")
     checker.add_argument('file')
     checker.add_argument('directories', nargs='+', metavar='directory')
     closer = commands.add_parser('close', help='Close the consultation')

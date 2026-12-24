@@ -18,6 +18,8 @@ def by_name(outcome):
 
 
 class SignOffBehavior(unittest.TestCase):
+    OPEN = ('--harness', 'claude', '--model', 'fixture', '--brief')
+
     def test_every_harness_signs_the_exact_bytes(self):
         """Given one consultant per bundled harness, when each is asked to sign a file, then all get its text, name and hash, each decision is logged with that hash and the check passes, also after closing."""
         with consultations() as c:
@@ -398,6 +400,88 @@ class SignOffBehavior(unittest.TestCase):
                         self.assertEqual(saved.count(text), 1, saved)
                     self.assertIsNone(c.log('a')[-1]['sign_off']['decision'])
                     c.run('check-sign-off', plan, c.root / 'a', expect=1)
+
+    def test_a_replacement_stands_in_for_a_consultant_that_gave_no_decision(self):
+        """Given a consultant whose sign-off failed and a chain of two replacements, when the last one approves with the rest, then the check passes and names who was replaced by whom; and it fails while a replacement has not approved or the broken one signs again and objects."""
+        with consultations() as c:
+            c.open('a')
+            c.open('broken')
+            c.steer('broken', fail=True)
+            plan, question = c.file('plan.md', 'PLAN'), c.file('q.md', 'Sign off?')
+            signing = ('--question', question, '--sign-off', plan)
+            c.run('round', c.root / 'a', c.root / 'broken', *signing, expect=2)
+            c.steer('second')
+            c.run('open', c.root / 'second', *self.OPEN, c.file('b.md', 'B'), '--replaces', c.root / 'broken')
+            check = c.run('check-sign-off', plan, c.root / 'a', c.root / 'second', expect=1)
+            self.assertIn('no sign-off attempt', {e['consultant']: e['reason'] for e in check['consultants']}['second'])
+            c.steer('second', fail=True)
+            c.run('ask', c.root / 'second', *signing, expect=2)
+            c.steer('third')
+            c.run('open', c.root / 'third', *self.OPEN, c.root / 'b.md', '--replaces', c.root / 'second')
+            c.run('ask', c.root / 'third', *signing)
+            check = c.run('check-sign-off', plan, c.root / 'a', c.root / 'third')
+            self.assertTrue(check['unanimous'])
+            self.assertEqual({e['consultant']: e['replaced_by'] for e in check['consultants'] if 'replaced_by' in e},
+                             {'broken': 'second', 'second': 'third'})
+            self.assertFalse(c.run('check-sign-off', plan, c.root / 'a', expect=1)['unanimous'])
+            c.ask('broken', 'Sign off?', '--sign-off', plan, decision='object', objections=['NO ROLLBACK'])
+            check = c.run('check-sign-off', plan, c.root / 'a', c.root / 'third', expect=1)
+            self.assertIn('objection', {e['consultant']: e['reason'] for e in check['consultants']}['broken'])
+
+    def test_a_replacement_never_removes_an_objection(self):
+        """Given consultants that objected, then stayed silent, failed a newer attempt or approved, when each is replaced, then opening the replacement is refused before anything is sent while the objection is the last decision given, and allowed after the approval."""
+        with consultations() as c:
+            plan = c.file('plan.md', 'PLAN')
+            for name in ('silent', 'failed', 'approved'):
+                c.open(name)
+                c.ask(name, 'Sign off?', '--sign-off', plan, decision='object', objections=['NO ROLLBACK'])
+            c.ask('failed', 'Again?', '--sign-off', plan, expect=2, fail=True)
+            c.ask('approved', 'Again?', '--sign-off', plan)
+            brief = c.file('b.md', 'B')
+            for name in ('silent', 'failed'):
+                refused = c.run('open', c.root / f'new-{name}', *self.OPEN, brief, '--replaces', c.root / name, expect=2)
+                self.assertEqual(refused['status'], 'not_run')
+                self.assertIn('objection', refused['error'])
+                self.assertNotIn('NO ROLLBACK', c.stdout)
+                self.assertFalse((c.root / f'new-{name}' / 'consult.json').exists())
+            c.steer('new-approved')
+            c.run('open', c.root / 'new-approved', *self.OPEN, brief, '--replaces', c.root / 'approved')
+
+    def test_an_answer_without_a_valid_decision_blocks_replacement(self):
+        """Given sign-off attempts that were blocked with text, contradictory, or timed out before any answer, each followed by a silent failure, when replaced, then only the one that never answered can be."""
+        with consultations() as c:
+            plan, brief = c.file('plan.md', 'PLAN'), c.file('b.md', 'B')
+            cases = {'blocked': {'denied': True, 'text': 'I WOULD OBJECT'}, 'unclear': {'decision': 'object'},
+                     'hung': {'wait_for': [str(c.root / 'never')]}}
+            for name, controls in cases.items():
+                with self.subTest(name=name):
+                    c.open(name)
+                    c.ask(name, 'Sign off?', '--sign-off', plan, '--timeout', '3', expect=2, **controls)
+                    c.ask(name, 'Again?', '--sign-off', plan, expect=2, fail=True)
+                    c.steer(f'new-{name}')
+                    opened = c.run('open', c.root / f'new-{name}', *self.OPEN, brief, '--replaces', c.root / name,
+                                   expect=0 if name == 'hung' else 2)
+                    self.assertEqual(opened['status'], 'completed' if name == 'hung' else 'not_run')
+                    self.assertNotIn('I WOULD OBJECT', c.stdout)
+
+    def test_a_replacement_needs_a_readable_consultation_beside_it(self):
+        """Given no consultation, one in another directory or one with an unreadable log, when named as replaced, then opening is refused; and when the log breaks afterwards, then the check no longer lets the replacement stand in."""
+        with consultations() as c:
+            brief, plan = c.file('b.md', 'B'), c.file('plan.md', 'PLAN')
+            (c.root / 'elsewhere').mkdir()
+            c.open('elsewhere/far')
+            c.open('old')
+            log = c.root / 'old' / 'log.jsonl'
+            for replaced in ('missing', 'elsewhere/far', 'new'):
+                refused = c.run('open', c.root / 'new', *self.OPEN, brief, '--replaces', c.root / replaced, expect=2)
+                self.assertEqual(refused['status'], 'not_run')
+            c.ask('old', 'Sign off?', '--sign-off', plan, expect=2, fail=True)
+            c.steer('new')
+            c.run('open', c.root / 'new', *self.OPEN, brief, '--replaces', c.root / 'old')
+            c.run('ask', c.root / 'new', '--question', brief, '--sign-off', plan)
+            self.assertTrue(c.run('check-sign-off', plan, c.root / 'new')['unanimous'])
+            log.write_text('{')
+            self.assertFalse(c.run('check-sign-off', plan, c.root / 'new', expect=1)['unanimous'])
 
     def test_check_rejects_unusable_arguments(self):
         """Given an unreadable file or one consultant listed twice, when checking, then exit 2 with an error."""
