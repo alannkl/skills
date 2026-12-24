@@ -5,7 +5,7 @@ Applies the skill's fallback chain when no scope is given (staged; unstaged and
 untracked; commits ahead of the upstream; the branch against its merge base
 with the default branch), writes the retained diff to a file, and prints one
 JSON object with the winning rung, commit identities, every changed file with
-its status and flags, the files excluded by the chosen rung, guidance files
+its status and flags, the local edits outside the chosen scope, guidance files
 present at the base revision along the changed paths, and the diff stat.
 Interpreting guidance files and reading the diff stay with the agent.
 """
@@ -123,6 +123,22 @@ class Repo:
     def untracked(self):
         return [path for path in self.git("ls-files", "--others", "--exclude-standard", "-z").split("\0") if path]
 
+    def local_edits(self):
+        """Staged, unstaged and untracked states per path, renames as both paths. Unlike `git diff`, `git status` without optional locks never rewrites the index."""
+        records = self.git("--no-optional-locks", "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none").split("\0")
+        edits = {}
+        for record in filter(None, records):
+            index, disk, path = record[0], record[1], record[3:]
+            states = edits.setdefault(path, set())
+            if index == "?":
+                states.add("untracked")
+                continue
+            if index != " ":
+                states.add("staged")
+            if disk != " ":
+                states.add("unstaged")
+        return edits
+
     def numstat(self, *diff_args):
         """Line counts per path; None for binary. With -z a rename record is `added\\tdeleted\\t` then old and new path fields."""
         fields = self.git("diff", "--numstat", "-z", "-M", *diff_args).split("\0")
@@ -180,14 +196,36 @@ def worktree(repo, head):
     files = repo.name_status()
     untracked = repo.untracked()
     files += [{"path": path, "status": "A", "untracked": True} for path in untracked]
-    return inventory(repo, "worktree", "unstaged and untracked changes", head, "worktree", files, [], (), untracked)
+    in_scope = {item["path"] for item in files}
+    excluded = [{"path": path, "reason": "also has staged edits" if path in in_scope else "staged edit"}
+                for path, states in repo.local_edits().items() if "staged" in states]
+    result = inventory(repo, "worktree", "unstaged and untracked changes", head, "worktree", files, excluded, (), untracked)
+    if excluded:
+        result["warnings"].append("the patch compares the index, not base, with the working tree: the index holds staged edits that base lacks")
+    return result
+
+
+def edits_over(repo, head):
+    """Local edits that make the working tree differ from the scope's head; unrelated to it when another commit is checked out."""
+    if head != repo.head():
+        return []
+    excluded = []
+    for path, states in repo.local_edits().items():
+        if "staged" not in states:
+            reason = "untracked" if "untracked" in states else "unstaged edit"
+        elif "unstaged" in states:
+            reason = "staged edit, also has unstaged edits"
+        else:
+            reason = "staged edit, also untracked" if "untracked" in states else "staged edit"
+        excluded.append({"path": path, "reason": reason})
+    return excluded
 
 
 def upstream(repo, head):
     if head is None:
         return empty("upstream", "commits ahead of the upstream", None, "the repository has no commits")
     if not repo.has_ref("@{upstream}"):
-        return empty("upstream", "commits ahead of the upstream", head, "no upstream is configured")
+        return {**empty("upstream", "commits ahead of the upstream", head, "no upstream is configured"), "excluded": edits_over(repo, head)}
     name = repo.git("rev-parse", "--abbrev-ref", "@{upstream}")
     return commits(repo, "upstream", f"commits ahead of {name} (@{{upstream}}..HEAD)", repo.rev("@{upstream}"), head, name)
 
@@ -223,7 +261,7 @@ def commits(repo, rung, scope, base, head, base_name):
     if not merge_bases:
         raise ScopeError(f"{base_name} and HEAD share no history")
     merge_base = merge_bases[0]
-    result = inventory(repo, rung, scope, merge_base, head, repo.name_status(merge_base, head), [], (merge_base, head), [])
+    result = inventory(repo, rung, scope, merge_base, head, repo.name_status(merge_base, head), edits_over(repo, head), (merge_base, head), [])
     result["behind_base"] = int(repo.git("rev-list", "--count", f"{head}..{base}"))
     result["commits"] = commit_list(repo, merge_base, head)
     return result
@@ -246,7 +284,7 @@ def explicit(repo, spec):
         if len(parents) > 1:
             raise ScopeError(f"{spec} is a merge commit; give an explicit <base>..<head> range")
         base = parents[0] if parents else repo.git("hash-object", "-t", "tree", os.devnull)
-    result = inventory(repo, "explicit", spec, base, head, repo.name_status(base, head), [], (base, head), [])
+    result = inventory(repo, "explicit", spec, base, head, repo.name_status(base, head), edits_over(repo, head), (base, head), [])
     result["commits"] = commit_list(repo, base, head) if repo.has_ref(f"{base}^{{commit}}") else []
     return result
 

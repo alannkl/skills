@@ -132,6 +132,128 @@ class ResolveScope(unittest.TestCase):
         code, result = self.resolve("--scope", first)
         self.assertEqual((code, self.paths(result)), (0, ["x.txt"]))
 
+    def two_commits_ahead(self):
+        """Two commits ahead of origin/main; returns every commit scope whose head is the checked-out commit."""
+        self.repo.commit("one", **{".gitignore": "*.log\n", "both.txt": "head\n", "staged.txt": "head\n", "unstaged.txt": "head\n"})
+        self.repo.commit("two", **{"y.txt": "y\n"})
+        return ["upstream", "branch", "HEAD~1...HEAD", "HEAD~1..HEAD", "HEAD"]
+
+    def make_dirty(self):
+        self.repo.write("staged.txt", "index\n")
+        self.repo.write("both.txt", "index\n")
+        self.repo.git("add", "staged.txt", "both.txt")
+        self.repo.write("both.txt", "disk\n")
+        self.repo.write("unstaged.txt", "disk\n")
+        self.repo.write("new.txt", "disk\n")
+        self.repo.write("ignored.log", "disk\n")
+
+    def test_commit_scopes_at_head_list_local_edits(self):
+        """Given staged, unstaged, twice-edited, untracked and ignored files, when a scope whose head is checked out is resolved, then each edit but the ignored one is excluded once with its reason, and neither the patch nor the user's tree changes."""
+        scopes = self.two_commits_ahead()
+        self.make_dirty()
+        before = self.repo.git("status", "--porcelain"), self.repo.git("ls-files", "--stage")
+        for scope in scopes:
+            with self.subTest(scope=scope):
+                code, result = self.resolve("--scope", scope)
+                self.assertEqual(code, 0, result)
+                self.assertEqual(result["head"], self.repo.git("rev-parse", "HEAD"))
+                self.assertEqual(result["excluded"], [
+                    {"path": "both.txt", "reason": "staged edit, also has unstaged edits"},
+                    {"path": "staged.txt", "reason": "staged edit"},
+                    {"path": "unstaged.txt", "reason": "unstaged edit"},
+                    {"path": "new.txt", "reason": "untracked"},
+                ])
+                self.assertIn("y.txt", self.paths(result))
+                self.assertNotIn("new.txt", self.paths(result))
+                patch = Path(result["diff"]).read_text()
+                self.assertNotIn("+index", patch)
+                self.assertNotIn("+disk", patch)
+                self.assertEqual(result["warnings"], [])
+        self.assertEqual((self.repo.git("status", "--porcelain"), self.repo.git("ls-files", "--stage")), before)
+
+    def test_commit_scopes_on_a_clean_tree_exclude_nothing(self):
+        """Given a tree with only an ignored file and a tracked file whose timestamp alone changed, when a scope whose head is checked out is resolved, then excluded is empty and the index file is untouched."""
+        scopes = self.two_commits_ahead()
+        self.repo.write("ignored.log", "disk\n")
+        os.utime(self.repo.root / "a.txt", (1, 1))
+        index = (self.repo.root / ".git" / "index").read_bytes()
+        for scope in scopes:
+            with self.subTest(scope=scope):
+                code, result = self.resolve("--scope", scope)
+                self.assertEqual((code, result["excluded"]), (0, []))
+                self.assertEqual((self.repo.root / ".git" / "index").read_bytes(), index)
+
+    def test_head_not_checked_out_excludes_nothing(self):
+        """Given a dirty tree, when the scope's head is another commit, then the unrelated local edits are not listed."""
+        self.two_commits_ahead()
+        self.make_dirty()
+        for scope in ["origin/main...HEAD~1", "origin/main..HEAD~1", "HEAD~1"]:
+            with self.subTest(scope=scope):
+                code, result = self.resolve("--scope", scope)
+                self.assertEqual((code, result["excluded"]), (0, []))
+
+    def test_missing_upstream_still_lists_local_edits(self):
+        """Given a dirty branch without an upstream, when the upstream scope is asked for, then it stays empty with exit 1 and names the local edits."""
+        self.repo.git("checkout", "-q", "-b", "feature")
+        self.repo.write("a.txt", "disk\n")
+        code, result = self.resolve("--scope", "upstream")
+        self.assertEqual((code, result["warnings"]), (1, ["no upstream is configured"]))
+        self.assertEqual(result["excluded"], [{"path": "a.txt", "reason": "unstaged edit"}])
+
+    def test_local_renames_removals_and_submodules_are_listed(self):
+        """Given a staged rename, a file removed from the index but kept on disk, and a submodule holding only an untracked file while configured to be ignored, when a commit is resolved, then both sides of the rename, the kept file once, and the submodule are excluded."""
+        self.repo.git("-c", "protocol.file.allow=always", "submodule", "--quiet", "add", str(self.tmp / "seed"), "sub")
+        self.repo.commit("layout", **{"kept.txt": "kept\n"})
+        self.repo.git("config", "submodule.sub.ignore", "all")
+        self.repo.git("mv", "a.txt", "b.txt")
+        self.repo.git("rm", "-q", "--cached", "kept.txt")
+        self.repo.write("sub/new.txt", "disk\n")
+        code, result = self.resolve("--scope", "HEAD")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result["excluded"], [
+            {"path": "a.txt", "reason": "staged edit"},
+            {"path": "b.txt", "reason": "staged edit"},
+            {"path": "kept.txt", "reason": "staged edit, also untracked"},
+            {"path": "sub", "reason": "unstaged edit"},
+        ])
+
+    def test_worktree_lists_staged_edits_and_warns(self):
+        """Given staged edits, one of them edited again, when the worktree scope is resolved, then both are excluded, the patch starts from the index, base stays HEAD, and a warning says they differ."""
+        self.two_commits_ahead()
+        self.make_dirty()
+        code, result = self.resolve("--scope", "worktree")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.paths(result), ["both.txt", "unstaged.txt", "new.txt"])
+        self.assertEqual(result["excluded"], [{"path": "both.txt", "reason": "also has staged edits"}, {"path": "staged.txt", "reason": "staged edit"}])
+        self.assertEqual(result["base"], self.repo.git("rev-parse", "HEAD"))
+        self.assertEqual(len(result["warnings"]), 1)
+        self.assertIn("index", result["warnings"][0])
+        self.assertIn("base", result["warnings"][0])
+
+    def test_worktree_without_staged_edits_has_no_warning(self):
+        """Given only an unstaged edit, when the worktree scope is resolved, then nothing is excluded and no warning is given."""
+        self.repo.write("a.txt", "disk\n")
+        code, result = self.resolve("--scope", "worktree")
+        self.assertEqual((code, result["excluded"], result["warnings"]), (0, [], []))
+
+    def test_file_differing_in_head_index_and_disk(self):
+        """Given one file whose HEAD, index and disk contents all differ, when each scope is resolved, then its patch holds only that scope's step and excluded names the rest."""
+        self.repo.commit("head", **{"a.txt": "head\n"})
+        self.repo.write("a.txt", "index\n")
+        self.repo.git("add", "a.txt")
+        self.repo.write("a.txt", "disk\n")
+        for scope, removed, added, reason in [
+            ("HEAD", "one", "head", "staged edit, also has unstaged edits"),
+            ("staged", "head", "index", "also has unstaged edits"),
+            ("worktree", "index", "disk", "also has staged edits"),
+        ]:
+            with self.subTest(scope=scope):
+                code, result = self.resolve("--scope", scope)
+                self.assertEqual((code, self.paths(result)), (0, ["a.txt"]))
+                lines = Path(result["diff"]).read_text().splitlines()
+                self.assertEqual([line for line in lines if line[0] in "+-" and line[:3] not in ("+++", "---")], [f"-{removed}", f"+{added}"])
+                self.assertEqual(result["excluded"], [{"path": "a.txt", "reason": reason}])
+
     def test_bad_ref_exits_two(self):
         """Given a scope naming a ref that does not exist, when resolved, then it exits 2 with the ref in the error."""
         completed = subprocess.run([sys.executable, str(SCRIPT), "--scope", "nope...HEAD"], cwd=self.repo.root, env=self.env, capture_output=True, text=True)
