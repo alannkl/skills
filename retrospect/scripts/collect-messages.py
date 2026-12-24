@@ -215,13 +215,13 @@ def read_claude(home, since, answers):
     for path in recent(harvest.root.glob("*/*/subagents/*.jsonl"), since):
         records = list(jsonl(path))
         harvest.parents[path.stem] = path.parents[1].name
-        harvest.note_invocation(path.stem, map(claude_text, records))
+        harvest.note_invocation(path.stem, claude_prompts(records))
         harvest.add_session("claude-code", path.stem, first_value(records, "cwd"), path, "subagent", claude_times(records))
     for path in recent(harvest.root.glob("*/*.jsonl"), since):
         records = list(jsonl(path))
         session = first_value(records, "sessionId") or path.stem
         for name in {session, path.stem}:  # subagent directories carry the file's name
-            harvest.note_invocation(name, map(claude_text, records))
+            harvest.note_invocation(name, claude_prompts(records))
         entrypoints = {r["entrypoint"] for r in records if r.get("entrypoint")}
         if not claude_identified(records, entrypoints):
             harvest.unrecognized += 1
@@ -245,6 +245,16 @@ def claude_item(record):
         return record
     attachment = record.get("attachment") or {}
     return attachment if record.get("type") == "attachment" and attachment.get("type") == "queued_command" else {}
+
+
+def claude_prompts(records):
+    """Text of every prompt, whoever sent it; injected text, such as a notification or a skill body, asks for nothing."""
+    for record in records:
+        item = claude_item(record)
+        if (item and not claude_injected({**record, "isSidechain": False}) and not item.get("isMeta")
+                and origin_kind(item) in (None, "human") and item.get("turnOrigin") != "task_notification"
+                and item.get("commandMode") in (None, "prompt")):
+            yield claude_text(record)
 
 
 def claude_identified(records, entrypoints):
@@ -313,7 +323,8 @@ def read_codex(home, since, answers):
         harvest.parents[session] = meta.get("parent_thread_id")
         prompts = [(r, codex_text(item.get("content"))) for r in records if (item := codex_user_message(r))]
         inputs = [codex_text(r["payload"].get("content")) for r in records  # a subagent logs no UserMessage
-                  if r.get("type") == "response_item" and (r.get("payload") or {}).get("role") == "user"]
+                  if isinstance(source, dict) and r.get("type") == "response_item"
+                  and (r.get("payload") or {}).get("role") == "user"]
         harvest.note_invocation(session, [text for _, text in prompts] + inputs)
         app, provenance = None, "typed"
         if isinstance(source, dict):
@@ -364,8 +375,9 @@ def read_cursor(home, since):
         project, modified = resolved[slug], file_time(path)
         texts = [block_text((r.get("message") or {}).get("content")) for r in jsonl(path) if r.get("role") == "user"]
         queries = [(text, USER_QUERY.search(text)) for text in texts]
-        harvest.note_invocation(path.stem, [query.group(1) if query else text for text, query in queries])
-        if "subagents" in path.parts:
+        subagent = "subagents" in path.parts  # its prompt carries no query tag; elsewhere untagged text is injected
+        harvest.note_invocation(path.stem, [query.group(1) if query else text for text, query in queries if query or subagent])
+        if subagent:
             harvest.parents[path.stem] = path.relative_to(harvest.root).parts[2]
             harvest.add_session("cursor", path.stem, project, path, "subagent", [modified])
             continue

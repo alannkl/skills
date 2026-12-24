@@ -475,13 +475,14 @@ class CollectMessages(unittest.TestCase):
         self.assertEqual((claude["status"], claude["headless"], claude["unrecognized_files"]), ("unrecognized", 0, 4))
 
     def test_retrospect_sessions_are_excluded_whatever_their_provenance(self):
-        """Given sessions that invoke retrospect through a not-typed app, an sdk- run, a queued prompt and an app prompt beside a human-origin one, a not-typed and an exec Codex session, a Cursor chat, and Antigravity conversations that are headless or show the command only in history, each with its subagents, when collected, then no slice lists any of them and each invoking session is reported once."""
+        """Given sessions that invoke retrospect through a not-typed app, an sdk- run, a queued prompt and an app prompt beside a human-origin one, a scheduled app prompt, a not-typed and an exec Codex session, a Cursor chat, and Antigravity conversations that are headless or show the command only in history, each with its subagents, when collected, then no slice lists any of them and each invoking session is reported once."""
         self.answer_apps("night-runner not-typed\n")
         self.claude_session([embedded(INVOKE, app="night-runner", session="c-app")], session="c-app")
         self.claude_session([embedded("/retrospect", app="sdk-cli", session="c-sdk")], session="c-sdk")
         self.claude_session([embedded("start", session="c-queued"), queued("/retrospect", session="c-queued")], session="c-queued")
         self.claude_session([embedded(INVOKE, session="c-mixed"), claude_typed("pick two", session="c-mixed")], session="c-mixed")
-        for parent in ["c-app", "c-sdk", "c-queued", "c-mixed"]:
+        self.claude_session([embedded("/retrospect", session="c-timed", tags={"promptSource": "system", "turnOrigin": "scheduled"})], session="c-timed")
+        for parent in ["c-app", "c-sdk", "c-queued", "c-mixed", "c-timed"]:
             self.claude_subagent(f"agent-{parent}", parent=parent)
         self.codex_session("x-app", {"originator": "night-runner", "source": "vscode"},
                            "# Context from my IDE setup:\n\n## My request:\n$retrospect")
@@ -502,7 +503,25 @@ class CollectMessages(unittest.TestCase):
         self.assertEqual([m["text"] for s in slices for m in s["messages"]], ["keep this"])
         self.assertEqual(sorted(x["session"] for s in slices for x in s["sessions"]), ["agent-kept", "s1"])
         self.assertEqual([x["session"] for x in summary["excluded_sessions"]], [
-            "g-headless", "g-history", "c-app", "c-mixed", "c-queued", "c-sdk", "x-app", "x-exec", "u-chat"])
+            "g-headless", "g-history", "c-app", "c-mixed", "c-queued", "c-sdk", "c-timed", "x-app", "x-exec", "u-chat"])
+
+    def test_injected_text_never_excludes_a_session(self):
+        """Given sessions where only a notification, a skill body, a tool result, a peer agent's message or injected Codex and Cursor context starts with /retrospect, when collected, then none is excluded and the user's messages stay."""
+        injected = {
+            "c-queued": queued("/retrospect finished", mode="task-notification", session="c-queued", origin={"kind": "task-notification"}),
+            "c-plain": queued("/retrospect finished", mode="task-notification", session="c-plain"),
+            "c-note": embedded("/retrospect finished", session="c-note", tags={"promptSource": "system", "turnOrigin": "task_notification"}),
+            "c-meta": embedded("/retrospect is a command for analysis", session="c-meta", tags={}, isMeta=True),
+            "c-tool": embedded("/retrospect output", session="c-tool", tags={}, toolUseResult={"stdout": "x"}),
+            "c-peer": queued("/retrospect is done", session="c-peer", origin={"kind": "peer"}),
+        }
+        for session, record in injected.items():
+            self.claude_session([claude_typed(f"fix {session}", session=session), record], session=session)
+
+        _, summary, slices = self.run_script()
+
+        self.assertEqual(summary["excluded_sessions"], [])
+        self.assertEqual(sorted(m["text"] for s in slices for m in s["messages"]), sorted(f"fix {s}" for s in injected))
 
     def test_project_filter_keeps_the_app_and_session_of_a_kept_message(self):
         """Given an app session that started in another project and moved into this one, when collected with this project, then its message there is indexed, its session is listed once with the transcript, and the summary lists the app."""
