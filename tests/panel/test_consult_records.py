@@ -20,10 +20,11 @@ class ConsultRecords(unittest.TestCase):
             self.assertEqual(opened['reply'], str(c.root / 'a' / 'turns' / 't1' / 'reply.md'))
             self.assertEqual(Path(opened['reply']).read_text().rstrip('\n'), 'THE REPLY\nsecond line')
             self.assertEqual(opened['usage']['tokens'], {'input_tokens': 10})
-            self.assertEqual(opened['permission_notices'], ['permission denied for one optional tool'])
+            self.assertEqual(opened['permission_notices'], 1)
+            self.assertNotIn('permission denied', c.stdout)
             entry = c.log('a')[0]
             self.assertEqual(entry['text'], 'THE REPLY\nsecond line')
-            self.assertEqual(entry['permission_notices'], opened['permission_notices'])
+            self.assertEqual(entry['permission_notices'], ['permission denied for one optional tool'])
             c.ask('a', text='ANOTHER REPLY')
             self.assertNotIn('ANOTHER REPLY', c.stdout)
             c.run('close', c.root / 'a')
@@ -239,7 +240,9 @@ class ConsultRecords(unittest.TestCase):
                                      ('timed_out', 'timed_out', hangs[name][1]))
                     self.assertIn('timed out', result['error'])
                     if name != 'silent':
-                        self.assertEqual(result['permission_notices'], ['permission denied for one tool'])
+                        self.assertEqual(result['permission_notices'], 1)
+                        self.assertNotIn('permission denied', c.stdout)
+                        self.assertEqual(c.log(name)[-1]['permission_notices'], ['permission denied for one tool'])
                         self.assertEqual(c.manifest(name)['pinned_model'], 'claude-opus-5-6')
 
 

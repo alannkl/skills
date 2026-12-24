@@ -345,6 +345,8 @@ def record(root, manifest, question, outcome):
 def announced(outcome):
     """What stdout may show of a turn: everything on record except what the consultant said, also inside a diagnostic."""
     shown = {key: value for key, value in outcome.items() if key != 'text'}
+    # A notice quotes the denied tool call, whose input can hold the reply.
+    shown['permission_notices'] = len(outcome['permission_notices'])
     if not outcome['ok'] and outcome['error_kind'] != 'record_failed':
         failure = FAILURES.get(outcome['status'], 'The turn gave no usable reply')
         shown['error'] = f'{failure}; log.jsonl and the attempt directory hold the diagnostic'
@@ -358,7 +360,7 @@ def announced(outcome):
 def not_run(directory, error):
     root = Path(directory).resolve()
     return {'ok': False, 'status': 'not_run', 'consultant': root.name, 'directory': str(root), 'turn': None, 'reply': None,
-            'usage': {}, 'permission_notices': [], 'error': str(error), 'error_kind': None}
+            'usage': {}, 'permission_notices': 0, 'error': str(error), 'error_kind': None}
 
 
 async def open_consultation(args, adapters, package):
