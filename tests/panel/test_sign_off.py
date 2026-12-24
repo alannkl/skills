@@ -126,6 +126,26 @@ class SignOffBehavior(unittest.TestCase):
             self.assertTrue(c.run('check-sign-off', plan, c.root / 'a')['unanimous'])
             self.assertEqual((c.root / 'a' / 'consult.json').read_bytes(), before)
 
+    def test_check_fails_when_a_consultant_of_the_round_is_left_out(self):
+        """Given a sign-off round where one of three consultants objects, when only the two approvers are checked, then the check fails and names the one left out, also after an approver is asked again alone; and when a later round without that consultant approves, then it passes."""
+        with consultations() as c:
+            names = ('a', 'b', 'dissenter')
+            for name in names:
+                c.open(name)
+            c.steer('dissenter', decision='object', objections=['NO ROLLBACK'])
+            plan, question = c.file('plan.md', 'PLAN'), c.file('q.md', 'Sign off?')
+            approvers = [c.root / 'a', c.root / 'b']
+            c.run('round', *(c.root / n for n in names), '--question', question, '--sign-off', plan)
+            for _ in range(2):
+                check = c.run('check-sign-off', plan, *approvers, expect=1)
+                self.assertFalse(check['unanimous'])
+                left_out = check['consultants'][-1]
+                self.assertEqual((left_out['consultant'], left_out['decision']), ('dissenter', 'object'))
+                self.assertIn('left out', left_out['reason'])
+                c.ask('a', 'Sign off again?', '--sign-off', plan)
+            c.run('round', *approvers, '--question', question, '--sign-off', plan)
+            self.assertTrue(c.run('check-sign-off', plan, *approvers)['unanimous'])
+
     def test_check_rejects_unusable_arguments(self):
         """Given an unreadable file or one consultant listed twice, when checking, then exit 2 with an error."""
         with consultations() as c:
