@@ -249,7 +249,7 @@ class SpawnAgentAdapter:
             return Terminal(None, outcome='indeterminate', error='spawn-agent envelope is not a JSON object')
         if allow_legacy and 'raw_text' in data and 'protocol_version' not in data:
             valid_legacy = {'session_id', 'raw_text', 'block', 'exit_status', 'usage', 'outcome', 'error',
-                            'error_kind', 'had_activity', 'confirmed_inactive', 'model', 'permission_notices'}
+                            'error_kind', 'had_activity', 'confirmed_inactive', 'model', 'permission_notices', 'replied'}
             if not set(data) <= valid_legacy or data.get('outcome') not in VALID_OUTCOMES:
                 return Terminal(None, outcome='indeterminate', error='corrupt legacy terminal.json record')
             return Terminal(**data)
@@ -309,9 +309,13 @@ class SpawnAgentAdapter:
         if not isinstance(notices, list) or any(not isinstance(notice, str) for notice in notices):
             return Terminal(session_id, outcome='indeterminate', error='invalid permission_notices type in spawn-agent envelope')
 
+        replied = data.get('replied', True)
+        if type(replied) is not bool:
+            return Terminal(session_id, outcome='indeterminate', error='invalid replied type in spawn-agent envelope')
+
         reported = Terminal(session_id, raw_text=raw_text, exit_status=exit_status, usage=usage, outcome=outcome,
                             error=error, error_kind=error_kind, had_activity=had_activity,
-                            confirmed_inactive=confirmed_inactive, model=model, permission_notices=notices)
+                            confirmed_inactive=confirmed_inactive, model=model, permission_notices=notices, replied=replied)
         if confirmed_inactive is False:
             return replace(reported, outcome='indeterminate',
                            error=error or 'spawn-agent could not confirm process termination')

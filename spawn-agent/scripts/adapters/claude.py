@@ -68,6 +68,22 @@ class ClaudeAdapter(HarnessAdapter):
             re.IGNORECASE,
         ))
 
+    def is_reply(self, event):
+        # With a schema, Claude Code answers through a tool named StructuredOutput. It words its own API errors as
+        # assistant messages from a model called <synthetic>, and as the text of an error result.
+        kind = event.get('type')
+        if kind == 'result':
+            return bool(event.get('structured_output') or not event.get('is_error') and event.get('result'))
+        if kind == 'stream_event':
+            inner = event.get('event') or {}
+            part = inner.get('delta') or inner.get('content_block') or {}
+            return bool(part.get('text')) or part.get('name') == 'StructuredOutput'
+        message = event.get('message') or {}
+        if kind != 'assistant' or message.get('model') == '<synthetic>':
+            return False
+        content = message.get('content') or []
+        return isinstance(content, str) or any(b.get('text') or b.get('name') == 'StructuredOutput' for b in content)
+
     def environment(self, settings):
         # An app that embeds Claude Code sets this; a child that inherits it logs its prompts as that app's.
         env = {key: value for key, value in os.environ.items() if key != 'CLAUDE_CODE_ENTRYPOINT'}

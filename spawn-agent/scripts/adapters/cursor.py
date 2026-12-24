@@ -60,6 +60,11 @@ class CursorAdapter(HarnessAdapter):
             command += ['--resume', session_id]
         return command, session_id
 
+    def is_reply(self, event):
+        if event.get('type') == 'result':
+            return bool(not event.get('is_error') and event.get('result'))
+        return event.get('type') == 'assistant' and any(b.get('text') for b in (event.get('message') or {}).get('content') or [])
+
     def parse(self, output, code, session_id, *, stderr='', schema_required=False):
         result = RunResult(harness=self.name, session_id=session_id, exit_status=code)
         sandbox_errors = [line.strip() for line in stderr.splitlines() if SANDBOX_ERROR_PATTERN.search(line)]

@@ -343,6 +343,44 @@ class SpawnAgentProtocol(unittest.TestCase):
             ClaudeAdapter().environment({'prompt_cache_ttl': '1h'})
         self.assertEqual(err.getvalue(), '')
 
+    def test_replied_is_false_only_when_the_output_shows_silence(self):
+        """Given each harness's output, when it holds the model's words or a structured answer, whole, streamed or cut off, or a line that cannot be read, then replied is true; with only an opening, reasoning, tool use, an API error or nothing, then it is false."""
+        say = lambda **block: {'type': 'assistant', 'message': {'model': 'm', 'content': [block]}}
+        step = lambda **update: {'event': 'step_update', 'step_update': update}
+        cases = {
+            'claude': ([say(type='text', text='No.'), say(type='tool_use', name='StructuredOutput', input={}),
+                        {'type': 'stream_event', 'event': {'type': 'content_block_delta', 'delta': {'type': 'text_delta', 'text': 'N'}}},
+                        {'type': 'result', 'is_error': False, 'result': '', 'structured_output': {'text': 'No.'}},
+                        {'type': 'result', 'is_error': True, 'result': 'x', 'structured_output': {'text': 'No.'}}],
+                       [{'type': 'system', 'subtype': 'init'}, say(type='thinking', thinking='No?'), say(type='tool_use', name='Read'),
+                        {'type': 'assistant', 'message': {'model': '<synthetic>', 'content': [{'type': 'text', 'text': 'API Error: 429'}]}},
+                        {'type': 'user', 'message': {'content': [{'type': 'tool_result', 'content': 'x'}]}},
+                        {'type': 'result', 'is_error': True, 'result': 'API Error: 429'}]),
+            'codex': ([{'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'No.'}},
+                       {'type': 'item.updated', 'item': {'type': 'agent_message', 'text': 'N'}}],
+                      [{'type': 'thread.started'}, {'type': 'item.completed', 'item': {'type': 'reasoning', 'text': 'No?'}},
+                       {'type': 'item.completed', 'item': {'type': 'command_execution'}},
+                       {'type': 'turn.failed', 'error': {'message': 'Usage limit reached'}}]),
+            'cursor': ([say(type='text', text='No.'), {'type': 'result', 'is_error': False, 'result': 'No.'}],
+                       [{'type': 'system', 'subtype': 'init'}, {'type': 'thinking', 'text': 'No?'}, {'type': 'tool_call'},
+                        {'type': 'result', 'is_error': True, 'result': 'limit'}]),
+            'antigravity': ([step(step_type='agent_response', text_delta='N'), {'event': 'result', 'result': {'response': 'No.'}},
+                             {'event': 'result', 'result': {'response': '', 'structured_output': {'text': 'No.'}}},
+                             {'status': 'SUCCESS', 'response': 'No.'}],
+                            [{'event': 'init', 'init': {}}, step(step_type='tool', tool_name='read_file'), step(step_type='user_input'),
+                             {'event': 'result', 'result': {'status': 'ERROR', 'response': '', 'error': 'quota'}}]),
+        }
+        for harness, (spoken, silent) in cases.items():
+            adapter = get_adapter(harness)
+            quiet = '\n'.join(map(json.dumps, silent))
+            with self.subTest(harness=harness):
+                self.assertEqual((adapter.replied(''), adapter.replied(quiet)), (False, False))
+                for event in spoken:
+                    self.assertTrue(adapter.replied(quiet + '\n' + json.dumps(event)), event)
+                for damaged in ('{"type": "assi', 'plain words', '[1]'):
+                    self.assertTrue(adapter.replied(quiet + '\n' + damaged), damaged)
+                self.assertTrue(adapter.replied(self.fixture(f'{harness}-stream')))
+
     def test_claude_child_does_not_inherit_the_parent_apps_entrypoint(self):
         """Given a runner started inside an app that embeds Claude Code, when it launches Claude, then the child's environment drops that app's entrypoint and keeps the rest, with or without a cache TTL."""
         with patch.dict(os.environ, {'CLAUDE_CODE_ENTRYPOINT': 'some-app', 'KEPT': 'yes'}):

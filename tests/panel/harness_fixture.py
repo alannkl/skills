@@ -100,6 +100,16 @@ else:
     if 'version' in properties:
         block.update(version=steer.get('version', properties['version']['enum'][0]))
 raw_reply = steer.get('raw', json.dumps(block))
+if steer.get('quota') and '--trust' not in args and {'--session-id', '--resume'} & set(args):
+    # Claude Code words its own API error as an assistant message from a <synthetic> model and as the result's text.
+    session = args[args.index('--resume' if '--resume' in args else '--session-id') + 1]
+    limit_text = "You've hit your usage limit"
+    for event in ({'type': 'system', 'subtype': 'init', 'session_id': session, 'model': 'm'},
+                  {'type': 'assistant', 'session_id': session, 'message': {'role': 'assistant', 'model': '<synthetic>',
+                   'content': [{'type': 'text', 'text': limit_text}]}},
+                  {'type': 'result', 'subtype': 'success', 'is_error': True, 'result': limit_text, 'session_id': session, 'usage': {}}):
+        print(json.dumps(event))
+    sys.exit(1)
 
 
 def emit(*events):

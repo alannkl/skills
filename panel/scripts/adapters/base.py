@@ -43,6 +43,7 @@ class Terminal:
     confirmed_inactive: bool | None = None
     model: str | None = None  # exact model the harness confirmed, never the requested one
     permission_notices: list[str] = field(default_factory=list)
+    replied: bool = True  # whether the model said anything; true unless the harness shows it did not
 
 
 @dataclass

@@ -346,6 +346,7 @@ def execute_run(args, adapter, settings):
                 error_kind='launch_failed',
                 confirmed_inactive=True,
                 had_activity=False,
+                replied=False,
             )
             if args.attempt_dir:
                 atomic_json(attempt / 'terminal.json', result.to_dict())
@@ -393,6 +394,7 @@ def execute_run(args, adapter, settings):
                             error_kind='cancelled',
                             confirmed_inactive=True,
                             had_activity=False,
+                            replied=False,
                         )
                         if args.attempt_dir:
                             atomic_json(attempt / 'terminal.json', result.to_dict())
@@ -417,6 +419,7 @@ def execute_run(args, adapter, settings):
                             error_kind='launch_failed',
                             confirmed_inactive=True,
                             had_activity=False,
+                            replied=False,
                         )
                         if args.attempt_dir:
                             atomic_json(attempt / 'terminal.json', result.to_dict())
@@ -472,6 +475,7 @@ def execute_run(args, adapter, settings):
                     expected_session, schema_required=schema_required, schema=schema,
                 )
                 partial.had_activity = partial.had_activity or hidden
+                partial.replied = adapter.replied(output)
                 parsed_result = partial
                 if confirmed_inactive is False:
                     outcome = 'indeterminate'
@@ -504,6 +508,7 @@ def execute_run(args, adapter, settings):
                     error_kind=error_kind,
                     confirmed_inactive=confirmed_inactive,
                     had_activity=partial.had_activity,
+                    replied=partial.replied,
                 )
                 if args.attempt_dir:
                     atomic_json(attempt / 'terminal.json', result.to_dict())
@@ -564,6 +569,7 @@ def execute_run(args, adapter, settings):
                 error_kind='harness_error',
                 confirmed_inactive=confirmed_inactive if separate_group else None,
                 had_activity=preserved_activity,
+                replied=parsed_result.replied if parsed_result is not None else launched_proc is not None,
             )
             if args.attempt_dir:
                 try:

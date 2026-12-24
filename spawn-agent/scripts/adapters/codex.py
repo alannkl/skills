@@ -120,6 +120,10 @@ class CodexAdapter(HarnessAdapter):
         command += ['-']
         return command, session_id
 
+    def is_reply(self, event):
+        item = event.get('item') or {}
+        return item.get('type') == 'agent_message' and bool(item.get('text'))
+
     def parse(self, output, code, session_id, *, stderr='', schema_required=False):
         result = RunResult(harness=self.name, session_id=session_id, exit_status=code)
         try:

@@ -106,6 +106,12 @@ class AntigravityAdapter(HarnessAdapter):
             command += ['--conversation', session_id]
         return command, session_id
 
+    def is_reply(self, event):
+        update, final = event.get('step_update') or {}, event.get('result') if 'event' in event else event
+        final = final or {}
+        return bool(update.get('step_type') == 'agent_response' and update.get('text_delta') or update.get('tool_name') == 'finish'
+                    or final.get('response') or final.get('structured_output'))
+
     def parse(self, output, code, session_id, *, stderr='', schema_required=False):
         result = RunResult(harness=self.name, session_id=session_id, exit_status=code)
         try:

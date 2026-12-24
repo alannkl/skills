@@ -1,5 +1,6 @@
 """Real consult.py runs against harness_fixture.py, which stands on PATH under every harness's own name."""
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -7,8 +8,11 @@ import subprocess
 import sys
 import tempfile
 import time
+from unittest.mock import patch
 
 SCRIPT = str(Path(__file__).resolve().parents[2] / 'panel' / 'scripts' / 'consult.py')
+sys.path.insert(0, str(Path(SCRIPT).parent))
+import consult
 HARNESSES = {'claude': 'claude', 'codex': 'codex', 'antigravity': 'agy', 'cursor': 'agent'}
 
 
@@ -17,6 +21,27 @@ def until(condition, seconds=10):
     while not condition():
         assert time.monotonic() < limit, 'condition not reached'
         time.sleep(.01)
+
+
+def by_name(outcome):
+    return {entry['consultant']: entry for entry in outcome['consultants']}
+
+
+def check_during(c, meanwhile, *arguments):
+    """The check's exit code and result when `meanwhile` runs just after it has read consultant a's log."""
+    read_log, pending = consult.read_log, [meanwhile]
+
+    def interrupted(root):
+        entries = read_log(root)
+        if root.name == 'a' and pending:
+            pending.pop()()
+        return entries
+
+    out = io.StringIO()
+    with patch.object(consult, 'read_log', interrupted), redirect_stdout(out):
+        code = consult.main(['check-sign-off', *map(str, arguments)])
+    assert not pending, 'the check never read the log it was to be interrupted at'
+    return code, json.loads(out.getvalue())
 
 
 class Consultations:

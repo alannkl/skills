@@ -229,6 +229,7 @@ class RunResult:
     error_kind: str | None = None
     confirmed_inactive: bool | None = None
     had_activity: bool = False
+    replied: bool = True  # whether the model said anything; true unless the captured output shows it did not
     protocol_version: int = PROTOCOL_VERSION
 
     def to_dict(self):
@@ -262,6 +263,20 @@ class HarnessAdapter:
     def parse(self, output, code, session_id, *, stderr='', schema_required=False):
         raise NotImplementedError
 
+    def is_reply(self, event):
+        """Whether one native output event carries words or a structured answer from the model; reasoning and tool use do not."""
+        raise NotImplementedError
+
+    def replied(self, output):
+        for line in filter(str.strip, output.splitlines()):
+            try:
+                event = json.loads(line)
+                if not isinstance(event, dict) or self.is_reply(event):
+                    return True
+            except (ValueError, TypeError, AttributeError, KeyError):
+                return True  # a damaged line may be the reply
+        return False
+
     def structured_reply(self, text, native=None):
         """The reply object from the harness's structured output field, else from its text; ValueError if neither parses."""
         return native if isinstance(native, dict) else structured(text)
@@ -285,6 +300,7 @@ def finalize_result(adapter, output, stderr, code, expected_session, *, schema_r
     result = adapter.parse(output, code, expected_session, stderr=stderr, schema_required=require_schema)
     result.harness = adapter.name
     result.protocol_version = PROTOCOL_VERSION
+    result.replied = adapter.replied(output)
     if schema is not None and (result.outcome == 'completed' or result.structured_output is not None):
         try:
             validate_schema(result.structured_output, schema)

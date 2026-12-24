@@ -97,7 +97,10 @@ def load(directory):
     root = Path(directory).resolve()
     if not (root / 'consult.json').exists():
         raise ValueError(f'No consultation at {root}')
-    return root, json.loads((root / 'consult.json').read_text())
+    manifest = json.loads((root / 'consult.json').read_text())
+    if not isinstance(manifest, dict):
+        raise ValueError(f'{root / "consult.json"} does not hold a consultation')
+    return root, manifest
 
 
 def read_log(root):
@@ -207,10 +210,10 @@ async def turn(root, manifest, package, shared, timeout, adapters, reopened=Fals
     number = manifest['turns'] + 1
     attempt = root / 'turns' / f't{number}'
     prompt = compose(package, manifest['read_dirs'], shared)
-    # had_activity stays true until an adapter reports otherwise.
+    # had_activity and replied stay true until an adapter reports otherwise.
     outcome = {'ok': False, 'status': 'failed', 'consultant': root.name, 'directory': str(root), 'turn': number,
                'reply': None, 'log': str(root / 'log.jsonl'), 'attempt': str(attempt), 'usage': {}, 'permission_notices': [],
-               'error': '', 'error_kind': None, 'had_activity': True, 'indeterminate': False}
+               'error': '', 'error_kind': None, 'had_activity': True, 'replied': True, 'indeterminate': False}
     if shared is not None:
         outcome['shared_replies'] = {name: entry['turn'] for name, entry in shared}
     if reopened:
@@ -310,7 +313,8 @@ async def stop(adapter, handle, attempt):
 def observed(result):
     """What a turn is known to have done; without evidence it counts as active, so effects get inspected before a retry."""
     return {'usage': result.usage, 'permission_notices': result.permission_notices,
-            'had_activity': result.had_activity or result.outcome == 'indeterminate'}
+            'had_activity': result.had_activity or result.outcome == 'indeterminate',
+            'replied': result.replied or result.outcome in ('indeterminate', 'completed')}
 
 
 def unapproved_text(result, sign_off):
@@ -486,12 +490,9 @@ def valid_decision(attempt):
     return None
 
 
-# Failures that end a turn before the consultant has answered, whatever text the harness left.
-UNANSWERED = ('quota_exhausted', 'authentication', 'unsupported_capability', 'timed_out', 'session_unavailable')
-
-
 def unsettled_answer(root):
-    """Why a consultant cannot be replaced: it objected, or left an answer that may hold an objection. None when it can."""
+    """Why no replacement can sign off for a consultant, else None. Its records must show that it said nothing in any
+    sign-off attempt since its last approval: whatever else it said may be an objection, which only the user overrules."""
     try:
         manifest, attempts = sign_off_attempts(root)
         if manifest.get('pending_sign_off'):
@@ -500,17 +501,11 @@ def unsettled_answer(root):
             decision = valid_decision(attempt)
             if decision:
                 return 'its last decision is an objection' if decision == 'object' else None
-            if attempt.get('error_kind') not in UNANSWERED and left_text(attempt):
-                return 'a sign-off attempt without a valid decision left an answer that may hold an objection'
+            if attempt.get('replied') is not False:
+                return 'it may have answered a sign-off attempt that gave no valid decision, so an objection could be lost'
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         return f'unusable consultation: {exc}'
     return None
-
-
-def left_text(attempt):
-    terminal = Path(attempt['attempt']) / 'terminal.json'
-    saved = json.loads(terminal.read_text()) if terminal.exists() else {}
-    return bool(str(attempt.get('text') or saved.get('text') or '').strip() or saved.get('structured_output'))
 
 
 def sign_off_status(root, sha256, problem):
@@ -556,43 +551,55 @@ def siblings(roots):
             for child in parent.iterdir() if os.path.isfile(child / 'consult.json')} - set(roots)
 
 
-def replacements(listed):
-    """Each unlisted consultant that a listed one replaces, directly or through others, with the one that replaced it."""
-    replaced_by, waiting = {}, list(listed)
-    while waiting:
-        root = waiting.pop()
-        try:
-            named = load(root)[1].get('replaces')
-        except (OSError, ValueError):
-            named = None
-        if named and Path(named) not in replaced_by and Path(named) not in listed:
-            replaced_by[Path(named)] = root
-            waiting.append(Path(named))
-    return replaced_by
+def replaced_target(root):
+    """The consultation this one was opened to replace, if any."""
+    named = load(root)[1].get('replaces')
+    if named is not None and (not isinstance(named, str) or not named):
+        raise ValueError('its record of whom it replaces is damaged')
+    return Path(named) if named else None
 
 
 def check_sign_off(args):
     path = Path(args.file).resolve()
     sha256 = digest(path.read_bytes())
     listed = distinct(args.directories)
+    # Everyone ever asked counts, so neither a shorter list, a later round nor a replacement can drop a dissenter unseen.
+    found, targets, asked = {}, {}, set()
+    waiting = sorted({*listed, *siblings(listed)})
     with ExitStack() as held:
-        # All locked before any is read, so the decisions counted together also stood together.
-        problems = {root: hold_shared_lock(root, held) for root in sorted(listed)}
-        consultants = [sign_off_status(root, sha256, problems[root]) for root in listed]
-        # Everyone ever asked counts, so neither a shorter list nor a later round without a dissenter passes as unanimous.
-        rosters = {directory for entry in consultants for directory in entry.pop('roster', [])} - set(listed)
-        replaced_by = replacements(listed)
-        for root in sorted(rosters | siblings(listed)):
-            with ExitStack() as reading:
-                problem = hold_shared_lock(root, reading)
-                if root in rosters or asked_to_sign(root):
-                    left_out = sign_off_status(root, sha256, problem)
-                    left_out.pop('roster', None)
-                    reason = 'left out of this check, though asked to sign off earlier'
-                    if root in replaced_by:
-                        left_out['replaced_by'] = replaced_by[root].name
-                        reason = problem or unsettled_answer(root)
-                    consultants.append(dict(left_out, reason=reason))
+        # Locked before any is read, and to the end, so the decisions counted together also stood together.
+        problems = {root: hold_shared_lock(root, held) for root in waiting}
+        while waiting:
+            root = waiting.pop(0)
+            if root in found:
+                continue
+            if root not in problems:
+                problems[root] = hold_shared_lock(root, held)
+            entry = found[root] = sign_off_status(root, sha256, problems[root])
+            roster = set(entry.pop('roster', []))
+            asked |= roster
+            waiting += sorted(roster)
+            try:
+                targets[root] = replaced_target(root)
+            except (OSError, ValueError) as exc:
+                entry['reason'] = entry['reason'] or f'unusable consultation: {exc}'
+                continue
+            if targets[root]:
+                waiting.append(targets[root])
+        covered_by, stand_ins = {}, list(listed)
+        while stand_ins:
+            stand_in = stand_ins.pop(0)
+            target = targets.get(stand_in)
+            if target and target not in listed and target not in covered_by:
+                covered_by[target] = stand_in
+                stand_ins.append(target)
+        consultants = [found[root] for root in listed]
+        for root in sorted(set(found) - set(listed)):
+            if root in covered_by:
+                consultants.append(dict(found[root], replaced_by=covered_by[root].name,
+                                        reason=problems[root] or unsettled_answer(root)))
+            elif root in asked or asked_to_sign(root):
+                consultants.append(dict(found[root], reason='left out of this check, though asked to sign off earlier'))
         try:
             changed = digest(path.read_bytes()) != sha256
         except OSError:
@@ -624,8 +631,8 @@ def main(argv=None):
     opener.add_argument('--web', action=argparse.BooleanOptionalAction, default=True,
                         help='Allow web retrieval (default: enabled; --no-web disables it)')
     opener.add_argument('--brief', required=True, help='File with the task context and the first question')
-    opener.add_argument('--replaces', metavar='DIR', help='Consultation this one stands in for at sign-off; refused when that '
-                                                         'consultant objected or left an answer that may hold an objection')
+    opener.add_argument('--replaces', metavar='DIR', help='Consultation this one stands in for at sign-off; refused unless its '
+                                                         'records show it left no objection and said nothing since')
     asker = commands.add_parser('ask', help='Ask the same session another question')
     asker.add_argument('directory')
     asker.add_argument('--question', required=True, help='File with the question and any new context')
