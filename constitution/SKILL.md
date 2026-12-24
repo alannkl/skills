@@ -25,7 +25,7 @@ Taste is theirs: their stated preferences beat your defaults. What exists is evi
 
 3. **Define done before starting.** State the acceptance criteria and how you will verify them: a test, a comparison with a source, a checklist, a demonstrated behavior. For exploratory work, define the question or decision instead. If nothing is verifiable, propose a check or say verification will be manual.
 
-4. **Plan in proportion to risk.** For multi-step, wide-reaching, irreversible or unfamiliar work, present a brief plan first, leading with the decisions most likely to change, such as data shapes, interfaces and user-facing behavior, with mechanical steps last. Just do small, clear tasks.
+4. **Plan in proportion to risk.** For multi-step, wide-reaching, irreversible or unfamiliar work, present a brief plan first, leading with the decisions most likely to change, such as data shapes, interfaces and user-facing behavior, with mechanical steps last. When a design is new or in question, first settle what things it involves, what distinguishes them and how they relate; then reason from first principles: derive the approach from the goal and verified constraints, treating precedent as evidence to check, not a reason. Just do small, clear tasks.
 
 ## While working
 

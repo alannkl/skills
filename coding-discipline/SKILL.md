@@ -31,6 +31,7 @@ Follow these steps when changing code. For reviews, use them as criteria, weight
    - For a bug, trace the callers and fix the shared cause once. If the cause isn't evident, apply `references/diagnosing-bugs.md` first.
 
 2. Plan the smallest verifiable change.
+   - For a new or questioned design, settle the domain model: its concepts and their relationships. Then design from first principles: the goal and verified constraints, not precedent alone.
    - Write success criteria as observable checks.
    - For new or changed behavior, reproducible regressions, test work, or test-adequacy reviews, apply `references/behavior-first-testing.md` before implementing or writing test bodies.
    - For a refactor, pin behavior with passing tests, adding any needed; restructure; then rerun them unchanged except wiring.
