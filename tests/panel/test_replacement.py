@@ -153,6 +153,22 @@ class ReplacementBehavior(unittest.TestCase):
                     self.assertIn('unusable', by_name(c.run('check-sign-off', plan, stand_in, expect=1))['new-old']['reason'])
                 own.write_bytes(kept)
 
+    def test_a_damaged_link_in_a_chain_fails_the_check(self):
+        """Given a chain whose first consultant objected later and lost its manifest, when the middle one's record of whom it replaces is damaged too, then the check fails and names the middle one, so the lost objection cannot pass unseen."""
+        with consultations() as c:
+            middle, = self.replaced(c, 'old')
+            plan = c.root / 'plan.md'
+            c.ask('new-old', 'Again?', '--sign-off', plan)
+            self.replace(c, 'new-old', allowed=True)
+            last = c.root / 'new-new-old'
+            c.run('ask', last, '--question', c.root / 'question.md', '--sign-off', plan)
+            self.assertTrue(c.run('check-sign-off', plan, last)['unanimous'])
+            c.ask('old', 'Again?', '--sign-off', plan, decision='object', objections=['NO ROLLBACK'])
+            (c.root / 'old' / 'consult.json').unlink()
+            manifest = middle / 'consult.json'
+            manifest.write_text(json.dumps(dict(json.loads(manifest.read_text()), replaces=7)))
+            self.assertIn('unusable', by_name(c.run('check-sign-off', plan, last, expect=1))['new-old']['reason'])
+
     def test_replaced_consultants_changing_during_the_check_never_combine(self):
         """Given two replaced consultants, one silent and one objecting since, when they swap while the check runs, then it never reports an agreement that no moment held."""
         with consultations() as c:

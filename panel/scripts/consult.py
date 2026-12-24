@@ -582,7 +582,8 @@ def check_sign_off(args):
             try:
                 targets[root] = replaced_target(root)
             except (OSError, ValueError) as exc:
-                entry['reason'] = entry['reason'] or f'unusable consultation: {exc}'
+                problems[root] = problems[root] or f'unusable consultation: {exc}'
+                entry['reason'] = entry['reason'] or problems[root]
                 continue
             if targets[root]:
                 waiting.append(targets[root])
