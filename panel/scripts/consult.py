@@ -37,7 +37,7 @@ class SignOff:
     path: Path
     content: bytes
     sha256: str
-    roster: list | None = None  # directories asked to sign together; None when one consultant is asked alone
+    roster: list | None = None  # directories asked to sign together; None when one is asked alone
 
 
 @dataclass
@@ -198,11 +198,8 @@ async def turn(root, manifest, package, shared, timeout, adapters):
         copy = attempt / 'signed' / signed.path.name
         copy.parent.mkdir(parents=True)
         copy.write_bytes(signed.content)
-        # A consultant asked again alone still belongs to its last round, so nobody asked there can be left out.
-        earlier = [entry['sign_off'] for entry in read_log(root) if entry.get('sign_off')]
-        roster = signed.roster or (earlier[-1].get('roster') if earlier else None) or [str(root)]
-        outcome['sign_off'] = {'file': str(signed.path), 'sha256': signed.sha256, 'copy': str(copy), 'roster': roster,
-                               'decision': None}
+        outcome['sign_off'] = {'file': str(signed.path), 'sha256': signed.sha256, 'copy': str(copy),
+                               'roster': signed.roster or [str(root)], 'decision': None}
     deadline = asyncio.get_running_loop().time() + timeout
     for invocation in range(2):
         attempt.mkdir(parents=True, exist_ok=True)
@@ -383,7 +380,8 @@ def sign_off_status(root, sha256):
     if not attempts:
         return dict(entry, reason='no sign-off attempt')
     signed = attempts[-1]['sign_off']
-    entry.update(turn=attempts[-1]['turn'], decision=signed['decision'], sha256=signed['sha256'], roster=signed.get('roster', []))
+    entry.update(turn=attempts[-1]['turn'], decision=signed['decision'], sha256=signed['sha256'],
+                 roster=[directory for logged in attempts for directory in logged['sign_off'].get('roster', [])])
     if not signed['decision']:
         reason = f"latest sign-off attempt gave no valid decision: {attempts[-1]['error']}"
     elif signed['decision'] == 'object':
@@ -398,12 +396,13 @@ def check_sign_off(args):
     sha256 = digest(path.read_bytes())
     listed = distinct(args.directories)
     consultants = [sign_off_status(root, sha256) for root in listed]
+    # Everyone ever asked counts, so neither a shorter list nor a later round without a dissenter passes as unanimous.
     asked = dict.fromkeys(Path(directory) for entry in consultants for directory in entry.pop('roster', []))
     for root in asked:
         if root not in listed:
             left_out = sign_off_status(root, sha256)
             left_out.pop('roster', None)
-            consultants.append(dict(left_out, reason='left out of this check, though asked to sign in the same round'))
+            consultants.append(dict(left_out, reason='left out of this check, though asked to sign off earlier'))
     unanimous = all(entry['reason'] is None for entry in consultants)
     return {'ok': unanimous, 'unanimous': unanimous, 'file': str(path), 'sha256': sha256, 'consultants': consultants}
 
@@ -448,8 +447,8 @@ def main(argv=None):
         sub.add_argument('--attach', action='append', default=[], metavar='FILE', help='File whose content is included in the question')
         sub.add_argument('--timeout', type=float, default=600, help='Seconds before the turn is cancelled; default 600')
     checker = commands.add_parser('check-sign-off',
-                                  help="Exit 0 only when every consultant's latest sign-off attempt approves the file as it is now and none "
-                                       "asked in the same round is left out, else 1")
+                                  help="Exit 0 only when every consultant's latest sign-off attempt approves the file as it is now and nobody "
+                                       "asked to sign with them is left out, else 1")
     checker.add_argument('file')
     checker.add_argument('directories', nargs='+', metavar='directory')
     closer = commands.add_parser('close', help='Close the consultation')
