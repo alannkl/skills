@@ -26,6 +26,7 @@ Follow these steps when changing code. For reviews, use them as criteria, weight
 1. Read before coding.
    - Read the relevant code, tests, docs, and build config. Manifests, lockfiles, and CI config outrank docs; flag contradictions.
    - Identify the behavioral surface: inputs, outputs, side effects, and contracts.
+   - For a new or questioned design, settle the domain model: its concepts and their relationships. Then design from first principles: the goal and verified constraints, not precedent alone.
    - When a request prescribes a mechanism, contradicts the code, or names only a symptom, restate the goal. Present materially different interpretations or designs with the tradeoff and a recommendation; build an alternative only if the user takes it.
    - Offer safeguards against costly failures present requirements don't cover as declinable options, quantifying their downside where evidence allows.
    - For a bug, trace the callers and fix the shared cause once. If the cause isn't evident, apply `references/diagnosing-bugs.md` first.

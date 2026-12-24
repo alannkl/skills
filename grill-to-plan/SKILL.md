@@ -32,6 +32,7 @@ Turn a vague goal, rough idea, plan, or design into shared understanding, clear 
    - When a decision-changing question needs a runtime observation that reading cannot settle, such as whether either rendering approach meets an agreed latency limit, run the cheapest isolated probe or prototype within existing authorization, or propose it and wait when it needs more authorization. Record the result with the load-bearing facts in step 8, or in the synthesis when no session record is kept. Use the observation to settle the factual question, and put any remaining product or preference choice to the user. When the evidence stays unavailable, keep the question open and state what is missing.
    - If a needed fact requires lengthy exploration, do not stall the session: start the exploration in the background when the harness allows, move on to questions that do not depend on it, and fold the finding in when it arrives.
    - Look for `CONTEXT-MAP.md`, `CONTEXT.md`, and `docs/adr/` when the discussion touches domain language or architecture.
+   - For a new or questioned design, settle the domain model: its concepts and their relationships. Then derive the approach, including any candidates and recommendation, from first principles: the goal and verified constraints, not precedent alone.
 
 4. Ask one question at a time by default.
    - Open each question by restating the goal and the relevant settled decisions.
