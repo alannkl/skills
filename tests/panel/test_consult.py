@@ -19,6 +19,10 @@ def run(*args, expect=0):
     return json.loads(result.stdout)
 
 
+def reply(outcome):
+    return Path(outcome['reply']).read_text()
+
+
 @contextmanager
 def consultation(harness='claude', web_args=()):
     with tempfile.TemporaryDirectory() as directory:
@@ -52,7 +56,7 @@ def consultation(harness='claude', web_args=()):
                           '                    return Terminal("other", block={"text":"wrong session"}, exit_status=0, outcome="completed")\n'
                           '                if mode == "no-text":\n'
                           '                    return Terminal(session, block={"reply":"no text"}, exit_status=0, outcome="completed")\n'
-                          '                return Terminal(session, exit_status=1, outcome=mode, error=mode)\n'
+                          '                return Terminal(session, exit_status=1, outcome=mode, error="RAW " + mode)\n'
                           '            return Handle(completion=asyncio.create_task(reply()))\n'
                           '        return super().resume(session, prompt, dict(settings, executable=' + repr(EXECUTABLE) + '))\n'
                           'def create_adapter():\n    return Fixture()\n')
@@ -68,7 +72,7 @@ class ConsultBehavior(unittest.TestCase):
         with consultation() as (root, base):
             (root / 'c' / 'mode').write_text('no-text')
             failed = run(*base, 'ask', str(root / 'c'), '--question', str(root / 'question.md'), expect=2)
-            self.assertIn('text field', failed['error'])
+            self.assertIn('text field', json.loads((root / 'c' / 'log.jsonl').read_text().splitlines()[-1])['error'])
             self.assertNotIn('pending_turn', json.loads((root / 'c' / 'consult.json').read_text()))
             (root / 'c' / 'mode').unlink()
             self.assertTrue(run(*base, 'ask', str(root / 'c'), '--question', str(root / 'question.md'))['ok'])
@@ -115,7 +119,7 @@ class ConsultBehavior(unittest.TestCase):
                 result = run(*base, 'reopen', str(c), '--question', str(root / 'question.md'))
                 self.assertTrue(result['reopened'])
                 self.assertEqual(result['turn'], 2)
-                self.assertIn('new user decision', result['text'])
+                self.assertIn('new user decision', reply(result))
                 manifest = json.loads((c / 'consult.json').read_text())
                 self.assertEqual(manifest['status'], 'open')
                 for key in ('session_id', 'settings', 'harness', 'read_dirs', 'web'):
@@ -183,6 +187,8 @@ class ConsultBehavior(unittest.TestCase):
             self.assertTrue(result['ok'])
             replacement = result['replacement']
             self.assertEqual(replacement['previous_session'], original['session_id'])
+            self.assertNotIn('RAW', json.dumps(result))
+            self.assertIn('RAW', json.loads((c / 'log.jsonl').read_text().splitlines()[-1])['replacement']['reason'])
             self.assertNotEqual(replacement['new_session'], original['session_id'])
             manifest = json.loads((c / 'consult.json').read_text())
             self.assertEqual(manifest['session_id'], replacement['new_session'])
@@ -255,14 +261,14 @@ class ConsultBehavior(unittest.TestCase):
                 opened = run(*base, 'open', str(root / 'c'), '--harness', 'fixture', '--model', 'fixture', *effort,
                              '--brief', str(root / 'brief.md'), '--read', str(root / 'repo'))
                 self.assertTrue(opened['ok'], opened)
-                self.assertIn('where is the risk?', opened['text'])
-                self.assertIn(str(root / 'repo'), opened['text'], 'the consultant is told what it may read')
+                self.assertIn('where is the risk?', reply(opened))
+                self.assertIn(str(root / 'repo'), reply(opened), 'the consultant is told what it may read')
                 manifest = json.loads((root / 'c' / 'consult.json').read_text())
                 self.assertTrue(manifest['session_id'])
                 asked = run(*base, 'ask', str(root / 'c'), '--question', str(root / 'question.md'), '--attach', str(root / 'notes.txt'))
                 self.assertTrue(asked['ok'], asked)
-                self.assertIn('is the retry safe?', asked['text'])
-                self.assertIn('ATTACHED EVIDENCE LINE', asked['text'])
+                self.assertIn('is the retry safe?', reply(asked))
+                self.assertIn('ATTACHED EVIDENCE LINE', reply(asked))
                 self.assertEqual(json.loads((root / 'c' / 'consult.json').read_text())['session_id'], manifest['session_id'])
                 commands = [json.loads(p.read_text()) for p in sorted((root / 'c' / 'turns').glob('t*/command.json'))]
                 self.assertEqual(len(commands), 2)
@@ -306,6 +312,7 @@ class ConsultBehavior(unittest.TestCase):
             failed = run('--adapter', f'slow={plugin}', 'open', str(root / 'c'), '--harness', 'slow', '--model', 'm',
                          '--brief', str(root / 'brief.md'), '--timeout', '0.3', expect=2)
             self.assertIn('timed out', failed['error'])
+            self.assertTrue(failed['had_activity'], 'an adapter that cannot tell counts as activity')
             manifest = json.loads((root / 'c' / 'consult.json').read_text())
             self.assertEqual((manifest['status'], manifest['turns'], manifest['session_id']), ('open', 1, None))
 

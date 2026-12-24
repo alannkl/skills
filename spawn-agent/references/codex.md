@@ -1,5 +1,9 @@
 # Codex CLI (`codex`)
 
+## Model selection
+
+- `codex debug models` prints about 1 MB of JSON. Extract only `slug` (the ID), `description` and `supported_reasoning_levels[].effort` from `models[]` entries whose `visibility` is `list`.
+
 ## Environment & lean mode
 
 - Loads user and trusted-project configuration, instructions, skills, plugins, hooks, and MCP servers.

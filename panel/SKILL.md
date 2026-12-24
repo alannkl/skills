@@ -7,7 +7,7 @@ description: Keeps read-only consultants or a multi-agent panel across harnesses
 
 Choose between two modes:
 
-- **Consult:** the host does the work with advice from read-only consultants, three by default.
+- **Consult:** the host does the work, with advice and sign-offs from read-only consultants, three by default.
 - **Panel:** participants do the work while the host coordinates, using one of three presets: `independent-discussion`, `leader-members` or `flat-peers`.
 
 Web retrieval is on by default in both modes. For tasks restricted to supplied evidence, set `execution.web: false` in the panel roster or pass `--no-web` when opening a consultant. Both modes need Python 3.10+ on Linux or macOS, authenticated harness CLIs, and the `spawn-agent` skill installed alongside `panel` (or passed with `--spawn-agent-dir` / `SPAWN_AGENT_DIR`); no Python packages are required.
@@ -21,13 +21,13 @@ Invocation, by slash command or explicit request, routes the first request throu
 - **Route** a correction or clarification that undermines a reviewed assumption or conclusion before relying on that conclusion again, and mark the conclusion as needing fresh review.
 - **Answer directly** routine clarification, explanation of existing results, status, presentation changes and straightforward work within settled decisions. A new message, action or small analysis is not by itself a reason to consult.
 
-Complete every consultation or review the user requested, the host promised or a dispatched panel assignment requires. Only the user may waive one; routing discretion never excuses a failed consultation. Reconsult after a material change to a reviewed result, and once on a disputed finding before its final disposition; presentation-only changes need no new review. Consult with the agreed mode and roster; changing either follows the reset and authorization rules below, except adding or removing a consultant, covered in `references/consult-mode.md`.
+Complete every consultation or review the user requested, the host promised or a dispatched panel assignment requires. Only the user may waive one; routing discretion never excuses a failed consultation. Reconsult after a material change to a reviewed result, and once on a disputed finding before its final disposition; presentation-only changes need no new review. Consult-mode rounds and sign-offs follow their own rules in `references/consult-mode.md` instead. Consult with the agreed mode and roster; changing either follows the reset and authorization rules below, except adding or removing a consultant, covered in `references/consult-mode.md`.
 
 Keep host answers distinct from panel conclusions or consultant advice, and claim review only for the result actually reviewed.
 
-The selected consultants or panel stay available until the user stops it, resets it or asks to answer solo. Keep its mode, directory, resolved roster or model settings, adapter registrations, authorization and shared decisions in the persistent working record and any continuation handoff, along with user decisions, host actions, new evidence and standing routing preferences, which also go into the next consultation. At each new message, restore the record and read the saved manifest before dispatch. After context compaction, reload this skill and the active mode's reference.
+The selected consultants or panel stay available until the user stops it, resets it or asks to answer solo. Keep its mode, directory, resolved roster or model settings, adapter registrations, authorization, consult-mode round and signed version, and shared decisions in the persistent working record and any continuation handoff, along with user decisions, host actions, new evidence and standing routing preferences, which also go into the next consultation. At each new message, restore the record and read the saved manifest before dispatch. After context compaction, reload this skill and the active mode's reference.
 
-- **Routed follow-up:** in panel mode, resume the saved panel as described under Continuing the conversation in `references/panel-mode.md`, passing `--fresh-sessions` when the recorded briefs, results and decisions carry everything the next assignment needs and keeping the saved sessions when it depends on context nobody recorded. In consult mode, `ask` the saved consultants. Reuse existing authorization and resolve changes outside it before launch.
+- **Routed follow-up:** in panel mode, resume the saved panel as described under Continuing the conversation in `references/panel-mode.md`, passing `--fresh-sessions` when the recorded briefs, results and decisions carry everything the next assignment needs and keeping the saved sessions when it depends on context nobody recorded. In consult mode, send it to the saved consultants with `consult.py round`. Reuse existing authorization and resolve changes outside it before launch.
 - **Stop or answer solo:** close the panel or consultation without further participant work, keeping its directory and saved settings.
 - **Resume or reopen, on explicit request:** `--reopen` for a stopped panel, `consult.py reopen` for each closed consultation, with the new question and the decisions made while stopped.
 - **Reset:** close the old panel and prepare a new one with fresh sessions, retaining the old artifacts.
@@ -45,20 +45,20 @@ In user-facing progress, reply headings, relayed advice and final ledgers, name 
 
 ## Default roster
 
-An unspecified panel roster takes the first two models from the default pool; `references/consult-mode.md` draws consultants from it, excluding the host's model. Default pool, in priority order:
+An unspecified panel roster takes the first two models from the default pool; `references/consult-mode.md` draws consultants from it, excluding the host's family. Default pool, in priority order:
 
 | Model | Harness | Effort |
 | --- | --- | --- |
-| Claude Fable 5.2 | Claude Code | `high` |
-| GPT-6.3 Astra | Codex | `high` |
-| Gemini 4 Neon | Antigravity | `high` |
-| Claude Opus 5.6 | Antigravity (fallback Claude Code) | `high` |
+| Claude Fable | Claude Code | `high` |
+| GPT Astra | Codex | `high` |
+| Gemini Neon | Antigravity | `high` |
+| Claude Opus | Claude Code | `high` |
 
-Cursor is bundled for explicit requests, defaulting to Grok 4.7 (`high`, set through the model ID).
+Cursor is bundled for explicit requests, defaulting to Grok (`high`, set through the model ID).
 
-1. Preserve explicit user choices and apply task-specific model restrictions only within their stated scope. When a harness is named without a model or effort, fill missing fields from its first pool entry, or Grok 4.7 for Cursor.
-2. Resolve exact model identifiers for the installed harness and current account from current model listings or account availability evidence, consulting current official vendor guidance when identifiers or capability are unclear. For any Claude model Antigravity supports (such as Opus or Sonnet), prefer Antigravity first and fall back to Claude Code when Antigravity is unavailable, out of usage, or incompatible with the run's settings (such as web disabled). If an Antigravity Claude turn fails at runtime with `error_kind: "quota_exhausted"` and `had_activity: false`, fall back to a fresh Claude Code session within existing authorization (or confirm/reset if outside the approved roster); if `had_activity` is `true`, reconcile state before replaying. Run other Claude models on Claude Code. Never select a GPT or Claude model on Cursor, even as a fallback; those run on Codex, Antigravity, or Claude Code. If a preferred model is unavailable on its eligible harness(es), choose that harness's most capable available model for general reasoning and coding, ranked by current model descriptions rather than names or speed/cost defaults; apply the same rule to other requested harnesses. Report fallbacks and reasons, or unresolved availability or ranking, before launch; never invent an identifier.
-3. Set `high` explicitly where supported. If effort control exists but lacks `high`, disclose the supported choices and resolve effort before launch. Report harnesses without effort control.
+1. Preserve explicit user choices and apply task-specific model restrictions only within their stated scope. When a harness is named without a model or effort, fill missing fields from its first pool entry, or Grok for Cursor.
+2. Resolve each family to a model by the family rule in step 2 of `spawn-agent`'s `SKILL.md`. Claude models run on Claude Code; Antigravity runs one only when the user asks. Never select a GPT or Claude model on Cursor, even as a fallback. If a family is unavailable on its harness, choose that harness's most capable available model for general reasoning and coding, ranked by current model descriptions rather than names or speed/cost defaults, consulting current vendor guidance when they are unclear; apply the same fallback to other requested harnesses. Report fallbacks and reasons, or unresolved availability or ranking, before launch.
+3. Set `high` explicitly where supported; the family rule covers a missing level. Report harnesses without effort control.
 
 ## Deliver the current answer
 

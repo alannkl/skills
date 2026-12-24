@@ -252,6 +252,18 @@ def parse_attempt_dir(args):
     return 0 if result.outcome == 'completed' else 1
 
 
+def _cut_stream(output):
+    """The readable events of a stream cut off mid-run, and whether their absence or damage hides what the run did."""
+    readable, hidden = [], not output.strip()
+    for line in output.splitlines():
+        try:
+            json.loads(line)
+            readable.append(line)
+        except ValueError:
+            hidden = hidden or bool(line.strip())
+    return '\n'.join(readable), hidden
+
+
 def _group_is_dead(pgid):
     try:
         os.killpg(pgid, 0)
@@ -334,6 +346,7 @@ def execute_run(args, adapter, settings):
                 error_kind='launch_failed',
                 confirmed_inactive=True,
                 had_activity=False,
+                replied=False,
             )
             if args.attempt_dir:
                 atomic_json(attempt / 'terminal.json', result.to_dict())
@@ -381,6 +394,7 @@ def execute_run(args, adapter, settings):
                             error_kind='cancelled',
                             confirmed_inactive=True,
                             had_activity=False,
+                            replied=False,
                         )
                         if args.attempt_dir:
                             atomic_json(attempt / 'terminal.json', result.to_dict())
@@ -405,6 +419,7 @@ def execute_run(args, adapter, settings):
                             error_kind='launch_failed',
                             confirmed_inactive=True,
                             had_activity=False,
+                            replied=False,
                         )
                         if args.attempt_dir:
                             atomic_json(attempt / 'terminal.json', result.to_dict())
@@ -454,10 +469,13 @@ def execute_run(args, adapter, settings):
             stderr = (attempt / 'stderr').read_text(encoding='utf-8', errors='replace')
 
             if timed_out or cancelled_by_signal['sig'] is not None:
+                events, hidden = _cut_stream(output)
                 partial = finalize_result(
-                    adapter, output, stderr, code if code is not None else -1,
+                    adapter, events, stderr, code if code is not None else -1,
                     expected_session, schema_required=schema_required, schema=schema,
                 )
+                partial.had_activity = partial.had_activity or hidden
+                partial.replied = adapter.replied(output)
                 parsed_result = partial
                 if confirmed_inactive is False:
                     outcome = 'indeterminate'
@@ -478,6 +496,7 @@ def execute_run(args, adapter, settings):
                 result = RunResult(
                     outcome=outcome,
                     harness=adapter.name,
+                    model=partial.model,
                     session_id=partial.session_id,
                     exit_status=code,
                     text=partial.text,
@@ -489,6 +508,7 @@ def execute_run(args, adapter, settings):
                     error_kind=error_kind,
                     confirmed_inactive=confirmed_inactive,
                     had_activity=partial.had_activity,
+                    replied=partial.replied,
                 )
                 if args.attempt_dir:
                     atomic_json(attempt / 'terminal.json', result.to_dict())
@@ -533,12 +553,14 @@ def execute_run(args, adapter, settings):
             elif launched_proc is not None and separate_group and confirmed_inactive is None:
                 confirmed_inactive = _group_is_dead(launched_proc.pid)
             preserved_session = (parsed_result.session_id if parsed_result and parsed_result.session_id else expected_session)
+            preserved_model = parsed_result.model if parsed_result else None
             preserved_usage = parsed_result.usage if parsed_result else {}
             preserved_text = parsed_result.text if parsed_result else ''
             preserved_activity = parsed_result.had_activity if parsed_result is not None else (launched_proc is not None)
             result = RunResult(
                 outcome='indeterminate',
                 harness=adapter.name,
+                model=preserved_model,
                 session_id=preserved_session,
                 exit_status=code if code is not None else (launched_proc.poll() if launched_proc is not None else None),
                 text=preserved_text,
@@ -547,6 +569,7 @@ def execute_run(args, adapter, settings):
                 error_kind='harness_error',
                 confirmed_inactive=confirmed_inactive if separate_group else None,
                 had_activity=preserved_activity,
+                replied=parsed_result.replied if parsed_result is not None else launched_proc is not None,
             )
             if args.attempt_dir:
                 try:

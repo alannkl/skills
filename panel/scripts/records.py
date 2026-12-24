@@ -4,12 +4,29 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 from adapters.base import atomic_json
 
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def pin_model(record, confirmed):
+    """Keep a Claude alias on the exact model its session opened with; settings keep the requested name.
+
+    An alias is a bare word with an optional context tag, such as opus or opus[1m]."""
+    alias = re.fullmatch(r'[a-z]+(\[\w+\])?', record['settings']['model'], re.IGNORECASE)
+    if record['harness'] != 'claude' or not alias or not confirmed or record.get('pinned_model'):
+        return
+    if confirmed != record['settings']['model']:
+        tag = alias[1] or ''
+        record['pinned_model'] = confirmed if confirmed.lower().endswith(tag.lower()) else confirmed + tag
+
+
+def launch_settings(record):
+    return dict(record['settings'], model=record.get('pinned_model') or record['settings']['model'])
 
 
 def snapshot_hash(root, names=None):

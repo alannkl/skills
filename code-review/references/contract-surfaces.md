@@ -1,7 +1,5 @@
 # Contract Surfaces Review Overlay
 
-Use this overlay when a change affects APIs, config, CLI flags, schemas, migrations, events, persisted records, serialized formats, SDKs, public types, or external integration behavior.
-
 ## Review Focus
 
 - Contract ownership: identify which callers, clients, services, jobs, users, or external systems depend on the changed surface.

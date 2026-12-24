@@ -52,6 +52,8 @@ Verdict: PASS | REVISE | REJECT
 - ...
 ```
 
+Verdicts: PASS, no blocking findings; REVISE, blocking findings that can be fixed within the current design; REJECT, the approach itself fails.
+
 Assign severity as critical/high/medium/low based on impact and likelihood. Assign confidence as high/med/low.
 
 Return the report and stop. Do not soften findings or apply fixes.

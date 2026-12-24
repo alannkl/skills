@@ -6,7 +6,7 @@ import re
 import shutil
 import subprocess
 
-from .base import HarnessAdapter, RunResult, structured
+from .base import HarnessAdapter, RunResult
 
 CODEX_DENIAL_MARKERS = ('permission denied', 'approval denied', 'sandbox denied', 'rejected by policy')
 SAFE_MCP_KEY = re.compile(r'^[A-Za-z0-9_-]+$')
@@ -120,6 +120,10 @@ class CodexAdapter(HarnessAdapter):
         command += ['-']
         return command, session_id
 
+    def is_reply(self, event):
+        item = event.get('item') or {}
+        return item.get('type') == 'agent_message' and bool(item.get('text'))
+
     def parse(self, output, code, session_id, *, stderr='', schema_required=False):
         result = RunResult(harness=self.name, session_id=session_id, exit_status=code)
         try:
@@ -145,7 +149,7 @@ class CodexAdapter(HarnessAdapter):
                 item = event.get('item') if isinstance(event.get('item'), dict) else {}
                 error = event.get('error') if isinstance(event.get('error'), dict) else {}
                 item_error = item.get('error') if isinstance(item.get('error'), dict) else {}
-                if kind in ('item.completed', 'item.updated', 'turn.completed'):
+                if kind in ('item.started', 'item.completed', 'item.updated', 'turn.completed'):
                     result.had_activity = True
                 err_code = error.get('code') or item_error.get('code')
                 denied = err_code in ('permission_denied', 'approval_denied', 'sandbox_denied')
@@ -187,11 +191,8 @@ class CodexAdapter(HarnessAdapter):
                     texts.append(msg_text)
             result.text = texts[-1] if texts else ''
             if denials:
-                result.permission_notices = denials
-                result.outcome = 'blocked'
-                result.error_kind = 'permission_denied'
-                result.error = 'Native tool permission denied; see captured output'
-                return result
+                return self.block(result, denials, 'Native tool permission denied; see captured output',
+                                  schema_required=schema_required)
             if turn_errors:
                 result.error = f"Codex reported {'; '.join(turn_errors)}"
                 return result
@@ -207,7 +208,7 @@ class CodexAdapter(HarnessAdapter):
             if not texts:
                 raise ValueError('stream carries no agent_message')
             if schema_required:
-                result.structured_output = structured(result.text)
+                result.structured_output = self.structured_reply(result.text)
             result.outcome = 'completed'
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             result.error = f'Invalid Codex terminal output: {exc}'

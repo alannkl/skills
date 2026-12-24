@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -341,6 +342,52 @@ class SpawnAgentProtocol(unittest.TestCase):
             os.environ.pop('FORCE_PROMPT_CACHING_5M', None)
             ClaudeAdapter().environment({'prompt_cache_ttl': '1h'})
         self.assertEqual(err.getvalue(), '')
+
+    def test_replied_is_false_only_when_the_output_shows_silence(self):
+        """Given each harness's output, when it holds the model's words or a structured answer, whole, streamed or cut off, or a line that cannot be read, then replied is true; with only an opening, reasoning, tool use, an API error or nothing, then it is false."""
+        say = lambda **block: {'type': 'assistant', 'message': {'model': 'm', 'content': [block]}}
+        step = lambda **update: {'event': 'step_update', 'step_update': update}
+        cases = {
+            'claude': ([say(type='text', text='No.'), say(type='tool_use', name='StructuredOutput', input={}),
+                        {'type': 'stream_event', 'event': {'type': 'content_block_delta', 'delta': {'type': 'text_delta', 'text': 'N'}}},
+                        {'type': 'result', 'is_error': False, 'result': '', 'structured_output': {'text': 'No.'}},
+                        {'type': 'result', 'is_error': True, 'result': 'x', 'structured_output': {'text': 'No.'}}],
+                       [{'type': 'system', 'subtype': 'init'}, say(type='thinking', thinking='No?'), say(type='tool_use', name='Read'),
+                        {'type': 'assistant', 'message': {'model': '<synthetic>', 'content': [{'type': 'text', 'text': 'API Error: 429'}]}},
+                        {'type': 'user', 'message': {'content': [{'type': 'tool_result', 'content': 'x'}]}},
+                        {'type': 'result', 'is_error': True, 'result': 'API Error: 429'}]),
+            'codex': ([{'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'No.'}},
+                       {'type': 'item.updated', 'item': {'type': 'agent_message', 'text': 'N'}}],
+                      [{'type': 'thread.started'}, {'type': 'item.completed', 'item': {'type': 'reasoning', 'text': 'No?'}},
+                       {'type': 'item.completed', 'item': {'type': 'command_execution'}},
+                       {'type': 'turn.failed', 'error': {'message': 'Usage limit reached'}}]),
+            'cursor': ([say(type='text', text='No.'), {'type': 'result', 'is_error': False, 'result': 'No.'}],
+                       [{'type': 'system', 'subtype': 'init'}, {'type': 'thinking', 'text': 'No?'}, {'type': 'tool_call'},
+                        {'type': 'result', 'is_error': True, 'result': 'limit'}]),
+            'antigravity': ([step(step_type='agent_response', text_delta='N'), {'event': 'result', 'result': {'response': 'No.'}},
+                             {'event': 'result', 'result': {'response': '', 'structured_output': {'text': 'No.'}}},
+                             {'status': 'SUCCESS', 'response': 'No.'}],
+                            [{'event': 'init', 'init': {}}, step(step_type='tool', tool_name='read_file'), step(step_type='user_input'),
+                             {'event': 'result', 'result': {'status': 'ERROR', 'response': '', 'error': 'quota'}}]),
+        }
+        for harness, (spoken, silent) in cases.items():
+            adapter = get_adapter(harness)
+            quiet = '\n'.join(map(json.dumps, silent))
+            with self.subTest(harness=harness):
+                self.assertEqual((adapter.replied(''), adapter.replied(quiet)), (False, False))
+                for event in spoken:
+                    self.assertTrue(adapter.replied(quiet + '\n' + json.dumps(event)), event)
+                for damaged in ('{"type": "assi', 'plain words', '[1]'):
+                    self.assertTrue(adapter.replied(quiet + '\n' + damaged), damaged)
+                self.assertTrue(adapter.replied(self.fixture(f'{harness}-stream')))
+
+    def test_claude_child_does_not_inherit_the_parent_apps_entrypoint(self):
+        """Given a runner started inside an app that embeds Claude Code, when it launches Claude, then the child's environment drops that app's entrypoint and keeps the rest, with or without a cache TTL."""
+        with patch.dict(os.environ, {'CLAUDE_CODE_ENTRYPOINT': 'some-app', 'KEPT': 'yes'}):
+            for settings in ({}, {'prompt_cache_ttl': '5m'}):
+                env = ClaudeAdapter().environment(settings)
+                self.assertNotIn('CLAUDE_CODE_ENTRYPOINT', env)
+                self.assertEqual(env['KEPT'], 'yes')
 
     def test_live_subprocess_start_resume_result_file_and_schema(self):
         """End-to-end run.py execution against harness_fixture.py across all 4 harnesses."""
@@ -816,6 +863,208 @@ class SpawnAgentProtocol(unittest.TestCase):
         self.assertEqual(parsed.outcome, 'completed')
         self.assertEqual(parsed.text, 'APPLE\n')
         self.assertIsNone(parsed.structured_output)
+
+    def test_antigravity_read_only_prompt_states_missing_tools(self):
+        """Given a read-only Antigravity run, when started or resumed, then the prompt keeps the caller's text and ends with the missing-tools notice; every other mode and harness gets its prompt unchanged."""
+        capture = self.tmp / 'capture.py'
+        capture.write_text(
+            '#!/usr/bin/env python3\n'
+            'import json, sys\n'
+            'if sys.argv[1:4] == ["mcp", "list", "--json"]:\n'
+            '    print("[]")\n'
+            'else:\n'
+            '    sys.stdin.read()\n'
+        )
+        capture.chmod(0o755)
+
+        def sent(harness, mode, *extra):
+            attempt = self.tmp / f'sent-{len(list(self.tmp.iterdir()))}'
+            self.run_cli('--harness', harness, '--model', 'fixture', '--executable', str(capture), '--cwd', str(self.tmp),
+                         '--mode', mode, '--attempt-dir', str(attempt), '--prompt', '/review the parser\n', *extra)
+            return (attempt / 'input.txt').read_text(encoding='utf-8')
+
+        for extra in ((), ('--resume', 'known-session')):
+            with self.subTest(extra=extra):
+                prompt = sent('antigravity', 'read-only', *extra)
+                self.assertTrue(prompt.startswith('/review the parser\n'), prompt)
+                notice = prompt.removeprefix('/review the parser\n')
+                for fact in ('no shell', 'file search', 'directory listing', 'denied', 'voids', 'read_file', 'web', 'name it in your reply'):
+                    self.assertIn(fact, notice)
+        for harness in HARNESSES:
+            for mode in get_adapter(harness).supported_modes:
+                if (harness, mode) != ('antigravity', 'read-only'):
+                    with self.subTest(harness=harness, mode=mode):
+                        self.assertEqual(sent(harness, mode), '/review the parser\n')
+
+    def test_cursor_rejects_gpt_and_claude_models(self):
+        """Given a GPT or Claude model ID in any spelling, when Cursor is checked, then it is refused with the harnesses to use instead; other IDs pass."""
+        cursor = get_adapter('cursor')
+        for model in ('openai/gpt-6.3-astra', 'gpt5', 'GPT_5', 'opus-5-6', 'claude-sonnet-5-5', 'Sonnet', '5haiku', 'fable-5.1[1m]'):
+            with self.subTest(model=model), self.assertRaisesRegex(ValueError, 'Codex.*Claude Code'):
+                cursor.check({'model': model})
+        for model in ('grok-4.7-high', 'composer-2.5', 'auto', 'octopus-1', 'gptx-2', 'affable-3'):
+            with self.subTest(model=model):
+                cursor.check({'model': model})
+        code, report, _ = self.run_cli('--check', '--harness', 'cursor', '--model', 'gpt-6.3-astra')
+        self.assertEqual(code, 2, report)
+        self.assertIn('Codex', report['error'])
+
+    def test_confirmed_model_reported_by_claude_only(self):
+        """Given a captured run launched with the alias `opus`, when parsed, then `model` is the ID the init event confirmed, on failed and timed-out runs too; without that evidence, and on other harnesses, it is null."""
+        stream = self.fixture('claude-alias-stream')
+        code, report, _ = self.parse_via_cli('claude', stream)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report['model'], 'claude-opus-5-6')
+        code, report, _ = self.parse_via_cli('claude', '\n'.join(stream.splitlines()[:-1]), exit_code=1)
+        self.assertEqual(report['outcome'], 'failed')
+        self.assertEqual(report['model'], 'claude-opus-5-6')
+        for name in ('claude-json', 'claude-stream', 'codex-stream', 'antigravity-stream', 'cursor-stream'):
+            with self.subTest(name=name):
+                code, report, _ = self.parse_via_cli(name.split('-')[0], self.fixture(name))
+                self.assertEqual(code, 0, report)
+                self.assertIsNone(report['model'])
+
+        replay = self.tmp / 'replay.py'
+        replay.write_text(
+            '#!/usr/bin/env python3\n'
+            'import sys, time\n'
+            f'lines = open({str(FIXTURES / "claude-alias-stream.out")!r}).read().splitlines(True)\n'
+            'slow = sys.stdin.read() == "slow"\n'
+            'sys.stdout.writelines(lines[:-1] if slow else lines)\n'
+            'sys.stdout.flush()\n'
+            'time.sleep(30 if slow else 0)\n'
+        )
+        replay.chmod(0o755)
+        for prompt, outcome in (('go', 'completed'), ('slow', 'timed_out')):
+            with self.subTest(outcome=outcome):
+                _, report, _ = self.run_cli('--harness', 'claude', '--model', 'opus', '--executable', str(replay),
+                                            '--resume', '00000000-0000-4000-8000-000000000001',
+                                            '--cwd', str(self.tmp), '--timeout', '2' if prompt == 'slow' else '10', '--prompt', prompt)
+                self.assertEqual(report['outcome'], outcome, report)
+                self.assertEqual(report['model'], 'claude-opus-5-6')
+
+    def blocked_stream(self, harness, reply, native=None):
+        """One denied tool call, then `reply`, in the harness's own events; `native` is its structured output field."""
+        extra = {} if native is None else {'structured_output': native}
+        events = {
+            'claude': [
+                {'type': 'system', 'subtype': 'init', 'session_id': 's1', 'model': 'claude-opus-5-6'},
+                {'type': 'result', 'subtype': 'success', 'is_error': False, 'session_id': 's1', 'result': reply,
+                 'permission_denials': [{'tool_name': 'Bash', 'tool_input': {'command': 'ls'}}], **extra},
+            ],
+            'codex': [
+                {'type': 'thread.started', 'thread_id': 's1'},
+                {'type': 'item.completed', 'item': {'type': 'command_execution', 'status': 'declined', 'command': 'ls'}},
+                {'type': 'item.completed', 'item': {'type': 'agent_message', 'text': reply}},
+                {'type': 'turn.completed'},
+            ],
+            'antigravity': [
+                {'event': 'init', 'conversation_id': 's1', 'init': {}},
+                {'event': 'step_update', 'step_update': {
+                    'conversation_id': 's1', 'state': 'ERROR', 'step_type': 'tool', 'tool_name': 'run_command',
+                    'tool_info': {'error': {'message': 'permission check failed: Permission denied'}}}},
+                {'event': 'step_update', 'step_update': {'conversation_id': 's1', 'state': 'DONE', 'step_type': 'agent_response', 'text_delta': reply}},
+                {'event': 'result', 'result': {'conversation_id': 's1', 'status': 'SUCCESS', 'response': reply, 'num_turns': 1, **extra}},
+            ],
+            'cursor': [
+                {'type': 'system', 'subtype': 'init', 'session_id': 's1'},
+                {'type': 'tool_call', 'subtype': 'completed', 'session_id': 's1', 'tool_call': {'shellToolCall': {'result': {'rejected': {}}}}},
+                {'type': 'assistant', 'session_id': 's1', 'message': {'content': [{'type': 'text', 'text': reply}]}},
+                {'type': 'result', 'subtype': 'success', 'is_error': False, 'session_id': 's1', 'result': reply},
+            ],
+        }[harness]
+        return '\n'.join(json.dumps(e) for e in events)
+
+    def test_blocked_turn_keeps_session_text_and_structured_reply(self):
+        """Given a turn with a denied tool call and a usable reply, when parsed, then it stays blocked yet keeps the session, text and, if a schema was requested, the parsed reply; an unparsable reply changes nothing else."""
+        reply = '{"text":"ok"}'
+        for harness in HARNESSES:
+            for text, schema_required, expected in ((reply, True, {'text': 'ok'}), (reply, False, None), ('prose', True, None), ('', True, None)):
+                with self.subTest(harness=harness, text=text, schema_required=schema_required):
+                    code, report, _ = self.parse_via_cli(harness, self.blocked_stream(harness, text), schema_required=schema_required)
+                    self.assertEqual(code, 1)
+                    self.assertEqual((report['outcome'], report['error_kind']), ('blocked', 'permission_denied'))
+                    self.assertTrue(report['permission_notices'])
+                    self.assertEqual(report['session_id'], 's1')
+                    self.assertEqual(report['text'], text)
+                    self.assertEqual(report['structured_output'], expected)
+
+        # Claude can hold the reply only in structured_output; Antigravity can wrap it twice.
+        for harness, native in (('claude', {'text': 'ok'}), ('antigravity', {'text': reply})):
+            with self.subTest(harness=harness, native=native):
+                _, report, _ = self.parse_via_cli(harness, self.blocked_stream(harness, '', native), schema_required=True)
+                self.assertEqual(report['outcome'], 'blocked')
+                self.assertEqual(report['structured_output'], {'text': 'ok'})
+
+        # Antigravity can stop after the denial without a result event.
+        cut = '\n'.join(self.blocked_stream('antigravity', 'partial answer').splitlines()[:-1])
+        _, report, _ = self.parse_via_cli('antigravity', cut, exit_code=1)
+        self.assertEqual((report['outcome'], report['session_id'], report['text']), ('blocked', 's1', 'partial answer'))
+
+    def test_blocked_reply_outside_schema_is_not_structured_output(self):
+        """Given a blocked reply that parses but breaks the schema, when finalized, then the outcome stays blocked, the text is kept and structured_output is null."""
+        schema = {'type': 'object', 'required': ['approved']}
+        for harness in HARNESSES:
+            with self.subTest(harness=harness):
+                result = finalize_result(get_adapter(harness), self.blocked_stream(harness, '{"text":"ok"}'), '', 0, None, schema=schema)
+                self.assertEqual((result.outcome, result.error_kind), ('blocked', 'permission_denied'))
+                self.assertEqual(result.text, '{"text":"ok"}')
+                self.assertIsNone(result.structured_output)
+
+    def test_blocked_reply_only_in_structured_output_survives_a_schema_failure(self):
+        """Given a blocked turn whose only reply is a structured one that breaks the schema, when finalized, then its content is the text and structured_output is null; a text the harness did give is left alone."""
+        schema = {'type': 'object', 'required': ['text', 'approved']}
+        native = {'text': 'partial objections \u2014 two'}
+        for harness in ('claude', 'antigravity'):
+            for text in ('', ' \n', 'narration'):
+                with self.subTest(harness=harness, text=text):
+                    result = finalize_result(get_adapter(harness), self.blocked_stream(harness, text, native), '', 0, None, schema=schema)
+                    self.assertEqual((result.outcome, result.error_kind), ('blocked', 'permission_denied'))
+                    self.assertIsNone(result.structured_output)
+                    if text.strip():
+                        self.assertEqual(result.text, text)
+                    else:
+                        self.assertEqual(json.loads(result.text), native)
+
+    def test_antigravity_empty_response_does_not_hide_streamed_text(self):
+        """Given streamed reply text and a result event whose response is empty, when parsed, blocked or completed, then the text is the streamed one; a nonempty response still wins."""
+        for reply, response, expected in (('partial answer', '', 'partial answer'), ('partial answer', ' \n', 'partial answer'),
+                                          ('draft', 'final', 'final'), ('', '', '')):
+            events = [json.loads(line) for line in self.blocked_stream('antigravity', reply).splitlines()]
+            events[-1]['result']['response'] = response
+            for outcome, stream in (('blocked', events), ('completed', [events[0], *events[2:]])):
+                with self.subTest(reply=reply, response=response, outcome=outcome):
+                    _, report, _ = self.parse_via_cli('antigravity', '\n'.join(map(json.dumps, stream)))
+                    self.assertEqual((report['outcome'], report['text']), (outcome, expected))
+
+    def test_timed_out_run_reports_activity_from_a_cut_stream(self):
+        """Given a stream cut off by the timeout, when it shows work begun, holds a half-written event or holds nothing, then had_activity is true; when it shows only the session opening, it is false."""
+        opened = {'claude': {'type': 'system', 'subtype': 'init', 'session_id': 's1', 'model': 'claude-opus-5-6'},
+                  'codex': {'type': 'thread.started', 'thread_id': 's1'}}
+        begun = {'claude': {'type': 'assistant', 'message': {'content': []}},
+                 'codex': {'type': 'item.started', 'item': {'type': 'command_execution', 'command': 'make', 'status': 'in_progress'}}}
+        cases = []
+        for harness in opened:
+            first, second = json.dumps(opened[harness]) + '\n', json.dumps(begun[harness]) + '\n'
+            cases += [(harness, first, False), (harness, first + second, True), (harness, first + second[:20], True),
+                      (harness, first + second + second[:20], True), (harness, '', True)]
+
+        def timed_out(numbered):
+            number, (harness, stream, _) = numbered
+            hang = self.tmp / f'hang-{number}.py'
+            hang.write_text('#!/usr/bin/env python3\nimport sys, time\n'
+                            'if sys.argv[1:4] == ["mcp", "list", "--json"]:\n    print("[]"); sys.exit(0)\n'
+                            f'sys.stdout.write({stream!r}); sys.stdout.flush()\ntime.sleep(30)\n')
+            hang.chmod(0o755)
+            return self.run_cli('--harness', harness, '--model', 'fixture', '--executable', str(hang),
+                                '--cwd', str(self.tmp), '--timeout', '3', '--prompt', 'go')[1]
+
+        with ThreadPoolExecutor(len(cases)) as pool:
+            for (harness, stream, expected), report in zip(cases, pool.map(timed_out, enumerate(cases))):
+                with self.subTest(harness=harness, stream=stream):
+                    self.assertEqual((report['outcome'], report['had_activity']), ('timed_out', expected), report)
+                    if harness == 'claude' and stream:
+                        self.assertEqual(report['model'], 'claude-opus-5-6')
 
 
 if __name__ == '__main__':

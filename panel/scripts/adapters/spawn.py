@@ -1,5 +1,6 @@
 """Subprocess bridge from panel to spawn-agent/scripts/run.py."""
 import asyncio
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -248,7 +249,7 @@ class SpawnAgentAdapter:
             return Terminal(None, outcome='indeterminate', error='spawn-agent envelope is not a JSON object')
         if allow_legacy and 'raw_text' in data and 'protocol_version' not in data:
             valid_legacy = {'session_id', 'raw_text', 'block', 'exit_status', 'usage', 'outcome', 'error',
-                            'error_kind', 'had_activity', 'confirmed_inactive'}
+                            'error_kind', 'had_activity', 'confirmed_inactive', 'model', 'permission_notices', 'replied'}
             if not set(data) <= valid_legacy or data.get('outcome') not in VALID_OUTCOMES:
                 return Terminal(None, outcome='indeterminate', error='corrupt legacy terminal.json record')
             return Terminal(**data)
@@ -301,55 +302,41 @@ class SpawnAgentAdapter:
         if confirmed_inactive is not None and type(confirmed_inactive) is not bool:
             return Terminal(session_id, outcome='indeterminate', error='invalid confirmed_inactive type in spawn-agent envelope')
 
+        model = data.get('model')
+        if model is not None and not isinstance(model, str):
+            return Terminal(session_id, outcome='indeterminate', error='invalid model type in spawn-agent envelope')
+        notices = data.get('permission_notices', [])
+        if not isinstance(notices, list) or any(not isinstance(notice, str) for notice in notices):
+            return Terminal(session_id, outcome='indeterminate', error='invalid permission_notices type in spawn-agent envelope')
+
+        replied = data.get('replied', True)
+        if type(replied) is not bool:
+            return Terminal(session_id, outcome='indeterminate', error='invalid replied type in spawn-agent envelope')
+
+        reported = Terminal(session_id, raw_text=raw_text, exit_status=exit_status, usage=usage, outcome=outcome,
+                            error=error, error_kind=error_kind, had_activity=had_activity,
+                            confirmed_inactive=confirmed_inactive, model=model, permission_notices=notices, replied=replied)
         if confirmed_inactive is False:
-            return Terminal(
-                session_id=session_id,
-                raw_text=raw_text,
-                block=None,
-                exit_status=exit_status,
-                usage=usage,
-                outcome='indeterminate',
-                error=error or 'spawn-agent could not confirm process termination',
-                error_kind=error_kind,
-                had_activity=had_activity,
-                confirmed_inactive=False,
-            )
+            return replace(reported, outcome='indeterminate',
+                           error=error or 'spawn-agent could not confirm process termination')
 
         if outcome == 'timed_out':
-            outcome = 'failed'
+            return replace(reported, outcome='failed', block=block)
 
         if outcome == 'completed':
+            inconsistent = replace(reported, outcome='indeterminate', error_kind=None)
             if exit_status != 0:
-                return Terminal(
-                    session_id, raw_text=raw_text, block=None, exit_status=exit_status,
-                    usage=usage, outcome='indeterminate',
-                    error=f'inconsistent completed envelope with exit_status={exit_status!r}',
-                    had_activity=had_activity, confirmed_inactive=confirmed_inactive,
-                )
-            if not isinstance(session_id, str) or not session_id:
-                return Terminal(
-                    None, raw_text=raw_text, block=None, exit_status=exit_status,
-                    usage=usage, outcome='indeterminate',
-                    error='inconsistent completed envelope without session_id',
-                    had_activity=had_activity, confirmed_inactive=confirmed_inactive,
-                )
+                return replace(inconsistent, error=f'inconsistent completed envelope with exit_status={exit_status!r}')
+            if not session_id:
+                return replace(inconsistent, session_id=None, error='inconsistent completed envelope without session_id')
             if block is None and not raw_text.strip():
-                return Terminal(
-                    session_id, raw_text=raw_text, block=None, exit_status=exit_status,
-                    usage=usage, outcome='indeterminate',
-                    error='inconsistent completed envelope with neither structured_output nor text',
-                    had_activity=had_activity, confirmed_inactive=confirmed_inactive,
-                )
-            if not isinstance(block, dict):
+                return replace(inconsistent, error='inconsistent completed envelope with neither structured_output nor text')
+            invalid = replace(reported, outcome='failed', error_kind='invalid_output')
+            if block is None:
                 try:
                     block = structured(raw_text)
                 except ValueError as exc:
-                    return Terminal(
-                        session_id, raw_text=raw_text, block=None, exit_status=exit_status,
-                        usage=usage, outcome='failed', error=f'Expected structured JSON response: {exc}',
-                        error_kind='invalid_output', had_activity=had_activity,
-                        confirmed_inactive=confirmed_inactive,
-                    )
+                    return replace(invalid, error=f'Expected structured JSON response: {exc}')
             if self.harness == 'codex' and isinstance(block.get('data'), str):
                 try:
                     decoded = json.loads(block['data'])
@@ -357,24 +344,8 @@ class SpawnAgentAdapter:
                         raise ValueError('decoded data must be a JSON object')
                     block = dict(block, data=decoded)
                 except ValueError as exc:
-                    return Terminal(
-                        session_id, raw_text=raw_text, block=None, exit_status=exit_status,
-                        usage=usage, outcome='failed', error=f'Invalid Codex data JSON: {exc}',
-                        error_kind='invalid_output', had_activity=had_activity,
-                        confirmed_inactive=confirmed_inactive,
-                    )
-        return Terminal(
-            session_id=session_id,
-            raw_text=raw_text,
-            block=block if isinstance(block, dict) else None,
-            exit_status=exit_status,
-            usage=usage,
-            outcome=outcome,
-            error=error,
-            error_kind=error_kind,
-            had_activity=had_activity,
-            confirmed_inactive=confirmed_inactive,
-        )
+                    return replace(invalid, error=f'Invalid Codex data JSON: {exc}')
+        return replace(reported, block=block)
 
     def start(self, prompt, settings):
         return self._start(None, prompt, settings)

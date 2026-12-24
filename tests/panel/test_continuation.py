@@ -59,6 +59,61 @@ class ContinuationBehavior(unittest.TestCase):
             with self.subTest(preset=name):
                 self.run_scenario(scenario)
 
+    def test_claude_alias_stays_pinned_across_turns_and_followups(self):
+        """Given Claude participants on an alias, when the alias later means a newer model, then later turns and follow-ups, fresh sessions included, request the first confirmed ID, shown in the report; another harness's model is never replaced."""
+        for harness, pinned in (('claude', 'claude-opus-5-6'), ('codex', None)):
+            async def scenario(root):
+                def build(adapter):
+                    f = Fixture(root)
+                    f.panel.records.close()
+                    roster = json.loads(json.dumps(f.roster))
+                    for person in roster['participants']:
+                        person.update(harness=harness, settings={'model': 'opus'})
+                    return Panel(preset('independent-discussion'), 'Design', roster, Path(root) / 'pinned', {harness: adapter},
+                                 idle_seconds=2, run_seconds=30, max_cycles=2)
+                adapter = FakeAdapter()
+                adapter.confirms = 'claude-opus-5-6'
+                expected = {'requested': 'opus', 'pinned': pinned}
+                report = await build(adapter).run()
+                self.assertEqual(report['outcome'], 'agreed')
+                self.assertEqual(report['models'], {pid: expected for pid in ('ada', 'bert', 'cy')})
+                self.assertEqual({v['model'] for v in adapter.inputs if v['phase'] == 'initial'}, {'opus'})
+                self.assertEqual({v['model'] for v in adapter.inputs if v['phase'] != 'initial'}, {pinned or 'opus'})
+                for fresh in (False, True):
+                    later = FakeAdapter()
+                    later.confirms = 'claude-opus-5-9'
+                    panel = continue_panel(Path(root) / 'pinned', 'Follow up', {harness: later}, fresh_sessions=fresh)
+                    report = await panel.run()
+                    self.assertEqual({v['model'] for v in later.inputs}, {pinned or 'opus'})
+                    self.assertEqual(report['models']['ada'], expected)
+                person = json.loads((Path(root) / 'pinned' / 'manifest.json').read_text())['participants']['ada']
+                self.assertEqual((person['settings']['model'], person.get('pinned_model')), ('opus', pinned))
+            with self.subTest(harness=harness):
+                self.run_scenario(scenario)
+
+    def test_records_without_model_or_notices_continue(self):
+        """Given a finished panel saved before confirmed models and notices, when continued and when recovered, then both work with an empty notice list."""
+        for recover in (False, True):
+            async def scenario(root):
+                await Fixture(root).run()
+                run_dir = Path(root) / 'run'
+                events = [json.loads(line) for line in (run_dir / 'events.jsonl').read_text().splitlines()]
+                for event in events:
+                    if event['kind'] == 'terminal_result':
+                        del event['data']['result']['model'], event['data']['result']['permission_notices']
+                (run_dir / 'events.jsonl').write_text(''.join(json.dumps(event) + '\n' for event in events))
+                adapter = FakeAdapter()
+                if recover:
+                    atomic_json(run_dir / 'manifest.json', dict(saved(root), status='running'))
+                    report = recover_run(run_dir, {'fake': adapter})
+                    self.assertEqual(adapter.inputs, [])
+                else:
+                    report = await continue_panel(run_dir, 'Follow up', {'fake': adapter}).run()
+                    self.assertEqual(report['outcome'], 'agreed')
+                self.assertEqual(report['permission_notices'], [])
+            with self.subTest(recover=recover):
+                self.run_scenario(scenario)
+
     def test_reopen_keeps_continuation_guards(self):
         """Unavailable identity, changed evidence, unfinished work and uncertainty refuse reopening without dispatch."""
         for case in ('missing-session', 'source', 'candidate', 'running', 'report', 'uncertain', 'dispatch', 'writer'):

@@ -1,7 +1,5 @@
 # AI / Agent Systems Review Overlay
 
-Use this overlay when a change affects prompts, tool calls, model-visible context, memory, retrieval, agent state, delegation, evals, or generated output handling.
-
 ## Review Focus
 
 - Intent and boundaries: confirm what the agent is allowed to decide, what must remain user-controlled, and which tools or data sources it may use.

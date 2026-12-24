@@ -216,6 +216,7 @@ def classify_error_kind(error, stderr=''):
 class RunResult:
     outcome: str = 'failed'
     harness: str = ''
+    model: str | None = None  # exact model the harness confirmed, never the requested one
     session_id: str | None = None
     exit_status: int | None = None
     text: str = ''
@@ -228,6 +229,7 @@ class RunResult:
     error_kind: str | None = None
     confirmed_inactive: bool | None = None
     had_activity: bool = False
+    replied: bool = True  # whether the model said anything; true unless the captured output shows it did not
     protocol_version: int = PROTOCOL_VERSION
 
     def to_dict(self):
@@ -261,20 +263,56 @@ class HarnessAdapter:
     def parse(self, output, code, session_id, *, stderr='', schema_required=False):
         raise NotImplementedError
 
+    def is_reply(self, event):
+        """Whether one native output event carries words or a structured answer from the model; reasoning and tool use do not."""
+        raise NotImplementedError
+
+    def replied(self, output):
+        for line in filter(str.strip, output.splitlines()):
+            try:
+                event = json.loads(line)
+                if not isinstance(event, dict) or self.is_reply(event):
+                    return True
+            except (ValueError, TypeError, AttributeError, KeyError):
+                return True  # a damaged line may be the reply
+        return False
+
+    def structured_reply(self, text, native=None):
+        """The reply object from the harness's structured output field, else from its text; ValueError if neither parses."""
+        return native if isinstance(native, dict) else structured(text)
+
+    def block(self, result, notices, error, *, native=None, schema_required=False):
+        """Mark a turn with denied tool calls as blocked, keeping whatever reply it still gave."""
+        result.permission_notices = notices
+        result.outcome = 'blocked'
+        result.error_kind = 'permission_denied'
+        result.error = error
+        if schema_required:
+            try:
+                result.structured_output = self.structured_reply(result.text, native)
+            except ValueError:
+                pass
+        return result
+
 
 def finalize_result(adapter, output, stderr, code, expected_session, *, schema_required=False, schema=None):
     require_schema = schema_required or (schema is not None)
     result = adapter.parse(output, code, expected_session, stderr=stderr, schema_required=require_schema)
     result.harness = adapter.name
     result.protocol_version = PROTOCOL_VERSION
-    if result.outcome == 'completed' and schema is not None:
+    result.replied = adapter.replied(output)
+    if schema is not None and (result.outcome == 'completed' or result.structured_output is not None):
         try:
             validate_schema(result.structured_output, schema)
         except ValueError as exc:
-            result.outcome = 'failed'
-            result.error_kind = 'invalid_output'
-            result.error = f'Structured output failed JSON Schema validation: {exc}'
+            if result.outcome == 'blocked' and not result.text.strip():
+                # The reply exists nowhere else, and a blocked one is evidence even when incomplete.
+                result.text = json.dumps(result.structured_output, ensure_ascii=False)
             result.structured_output = None
+            if result.outcome == 'completed':
+                result.outcome = 'failed'
+                result.error_kind = 'invalid_output'
+                result.error = f'Structured output failed JSON Schema validation: {exc}'
     if (
         expected_session
         and code != 0

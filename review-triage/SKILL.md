@@ -41,13 +41,13 @@ Use these prices:
    - its explanation needs "except when" / "unless"
    - it suppresses the symptom without explaining why the design allowed it
 
-   Two or more tells = high-cost fix.
+   Two or more signs = high-cost fix.
 
 4. **Disposition.**
    - **Fix.** Valid, material, low-cost, with no unresolved material trade-off. Choose the simplest correct design, even when that means rewriting undeployed code.
    - **Defer.** Valid but not material now, or plausibly material but awaiting a specific check you cannot run. For the first, state what would make it material; when its code is in scope, plan a comment naming the ceiling and trigger, or a ticket for a scheduled check (a date, a vendor change). For the second, name the check and how its result would settle the finding; keep the uncertainty in the report, with no comment.
    - **Reject.** Invalid, speculative, or out of scope. Include the concrete refutation. When the code invites the misreading, or the finding has been rejected before, plan a one-line comment there naming the wrong reading. When the same misreading recurs across files, one line in the repo's review guidance may replace a comment per site; record the rationale, never a rule to skip a finding class.
-   - **Escalate.** Material and high-cost. The expense of the fix is evidence about the design, so diagnose the cause before patching: architecture mismatch, misunderstood requirement, invalid core assumption, or inherent domain complexity. Present the fork exactly once: **(A)** patch the current design, **(B)** redesign the affected area, or **(C)** clarify or change the requirement. Give the cost of each option and your recommendation. "The domain is inherently like this; pay the cost" is a legitimate conclusion. Redesigns and requirement changes belong to the user. Present the fork; do not take it. Always escalate dropping the whole change as a requirement decision, regardless of materiality or implementation cost. Also escalate a simpler-design finding whose alternative carries a material cost, such as added latency, whether a requirement names it or the review demonstrates it; present the same fork.
+   - **Escalate.** Material and high-cost. The expense of the fix is evidence about the design, so diagnose the cause before patching: architecture mismatch, misunderstood requirement, invalid core assumption, or inherent domain complexity. Present the fork exactly once: **(A)** patch the current design, **(B)** redesign the affected area, or **(C)** clarify or change the requirement. Give the cost of each option and your recommendation. "The domain is inherently like this; pay the cost" is a legitimate conclusion. Redesigns and requirement changes belong to the user. Present the fork; do not take it. Always escalate dropping the whole change as a requirement decision, regardless of materiality or implementation cost. Also escalate a simpler-design finding whose alternative carries a material cost, such as added latency, whether a requirement names it or the review demonstrates it; present the same fork. Escalate any other valid, material finding whose low-cost fix carries an unresolved material trade-off, such as a changed default for existing clients; in place of the fork, state the trade-off, each side's cost, and your recommendation.
 
 ## Boundary
 
@@ -64,6 +64,6 @@ Open with a one-line tally (`N fix, N escalate, N defer, N reject`), then one bl
 - **Disposition:** <fix | defer | reject | escalate>; <one-line reason>
 ```
 
-Close each block with the final bullet its disposition requires: **Fix** (the planned change), **Defer until** (the materiality trigger or outstanding check, plus a planned comment or ticket only for a valid non-material finding), **Evidence** (the concrete refutation from step 1, plus the planned comment when one is due), or **Fork** (the diagnosis and A/B/C options with recommendation).
+Close each block with the final bullet its disposition requires: **Fix** (the planned change), **Defer until** (the materiality trigger or outstanding check, plus a planned comment or ticket only for a valid non-material finding), **Evidence** (the concrete refutation from step 1, plus the planned comment when one is due), or **Fork** (the diagnosis and A/B/C options with recommendation; for a trade-off escalation, the trade-off, each side's cost, and the recommendation).
 
-End with the fix batch: `Fixes (batched for one re-review): <ids>`, including every deferred or rejected finding with a planned comment.
+End with the fix batch: `Fixes (batched for one re-review): <ids>`, holding fixes only. When a deferred or rejected finding has a planned comment, ticket, or guidance line, add `Recording edits (separate approval): <ids>`. Approval of the fixes, a standing mandate included, does not cover these; a rejected finding with a comment stays rejected.

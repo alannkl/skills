@@ -16,6 +16,8 @@ class FakeAdapter:
         self.sessions = 0
         self.active = set()
         self.retries = set()
+        self.confirms = None  # exact model ID reported as confirmed
+        self.notices = []
 
     def start(self, input, settings):
         self.sessions += 1
@@ -32,7 +34,7 @@ class FakeAdapter:
         if action == 'transient' and key not in self.retries:
             self.retries.add(key)
             raise PreDispatchTransient('temporary unavailable before launch')
-        self.inputs.append(dict(payload, session=session, schema=settings.get('schema')))
+        self.inputs.append(dict(payload, session=session, schema=settings.get('schema'), model=settings['model']))
         handle = Handle()
         handle.pid = payload['participant_id']
         handle.directory = settings['attempt_dir']
@@ -68,6 +70,7 @@ class FakeAdapter:
                     terminal = Terminal(session, 'not JSON', None, 0, outcome='failed', error='Malformed JSON')
                 if action == 'blocked':
                     terminal = Terminal(session, exit_status=0, outcome='blocked', error='Native tool permission denied')
+                terminal.model, terminal.permission_notices = self.confirms, list(self.notices)
                 if action == 'uncertain':
                     raise RuntimeError('crash after dispatch, before durable completion')
                 atomic_json(Path(settings['attempt_dir']) / 'terminal.json', asdict(terminal))

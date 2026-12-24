@@ -352,6 +352,26 @@ class PanelBehavior(unittest.TestCase):
         self.run_scenario(scenario)
 
 
+    def test_report_lists_permission_notices_of_every_turn(self):
+        """Given notices on successful and blocked turns, when the run ends, then the report lists each with its participant and turn; without notices the list is empty."""
+
+        async def scenario(root):
+            f = Fixture(root, behavior=lambda p: 'blocked' if p['phase'] == 'critique' and p['participant_id'] == 'cy' else None)
+            f.adapter.notices = ['Read: denied']
+            report = await f.run()
+            turns = [(e['data']['participant'], e['data']['turn_id']) for e in f.panel.records.events if e['kind'] == 'dispatch']
+            answered = [(e['data']['participant'], e['data']['result']['outcome']) for e in f.panel.records.events
+                        if e['kind'] == 'terminal_result']
+            self.assertIn(('cy', 'blocked'), answered)
+            self.assertEqual(sorted((n['participant'], n['turn'], n['notice']) for n in report['permission_notices']),
+                             sorted((pid, turn, 'Read: denied') for pid, turn in turns))
+        self.run_scenario(scenario)
+
+        async def quiet(root):
+            self.assertEqual((await Fixture(root).run())['permission_notices'], [])
+        self.run_scenario(quiet)
+
+
     def test_indeterminate_delivery(self):
         """Given possibly executed work without established completion, when recovering, then record uncertainty and stop incomplete without redispatch."""
 

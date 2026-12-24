@@ -24,15 +24,16 @@ Unless the user specifies a drafter, write into `drafter` the ID of the first Co
 
 ### Roster file
 
-A panel roster specifies participants, coordination roles, optional evidence and execution settings. Replace the model placeholders with resolved identifiers:
+A panel roster specifies participants, coordination roles, optional evidence and execution settings. Replace the model placeholders with resolved identifiers. This one runs under `leader-members`:
 
 ```json
 {
   "source": "evidence",
   "execution": {"web": true},
+  "leader": "a",
   "drafter": "b",
   "participants": [
-    {"id": "a", "role": "member", "harness": "claude", "settings": {"model": "YOUR_CLAUDE_MODEL", "effort": "high"}},
+    {"id": "a", "role": "leader", "harness": "claude", "settings": {"model": "YOUR_CLAUDE_MODEL", "effort": "high"}},
     {"id": "b", "role": "member", "harness": "codex", "settings": {"model": "YOUR_CODEX_MODEL", "effort": "high"}}
   ]
 }
@@ -65,11 +66,11 @@ For round-by-round decisions, use `--pause-between-rounds` and send host decisio
 
 ## Host view
 
-During a routed panel assignment, the host coordinates and is not a participant: the participant count excludes it, and the roster does not set its model. Keep the opening brief to goal, scope, evidence and criteria so opening contributions stay independent. After the reveal, the host may add its own opinion under a `Host view (non-binding)` heading, sent as a brief revision at a round boundary or inside a follow-up file. Participants treat it as evidence to challenge; approval stays with the roster. At delivery, the host may add its own dissent as a host comment, separate from the panel outcome.
+During a routed panel assignment, the host coordinates, does no pass of its own and is not a participant: the participant count excludes it, and the roster does not set its model. Keep the opening brief to goal, scope, evidence and criteria so opening contributions stay independent. After the reveal, the host may add its own opinion under a `Host view (non-binding)` heading, sent as a brief revision at a round boundary or inside a follow-up file. Participants treat it as evidence to challenge; approval stays with the roster. At delivery, the host may add its own dissent as a host comment, separate from the panel outcome.
 
 ## Deliver
 
-Read `report.json` first. Report the outcome and artifact paths, link this answer's `discussion_report`, retain the active panel record and yield for the next user message. Report unresolved continuation failures as blockers instead of silently answering alone. A turn blocked by a native permission denial still keeps its contribution in `report.json` under `failures[].result.raw_text`: relay it as an unapproved contribution and report the outcome as `incomplete`.
+Read `report.json` first. Report the outcome, artifact paths and any `permission_notices`, which list tool denials by participant and turn even when the turn succeeded; `models` gives each participant's requested model and the exact ID a Claude alias was pinned to, else null. Link this answer's `discussion_report`, retain the active panel record and yield for the next user message. Report unresolved continuation failures as blockers instead of silently answering alone. A turn blocked by a native permission denial still keeps its contribution in `report.json` under `failures[].result.raw_text`: relay it as an unapproved contribution and report the outcome as `incomplete`.
 
 - `agreed`: every required reviewer accepted this exact result and the selected verification policy passed.
 - `disagreement`: bounded rounds ended with objections; the result is unapproved.
@@ -99,7 +100,7 @@ Participants get their harness's full tool set in every mode, including shell, f
 
 For read-only evidence, set optional `source` to a directory of selected files; relative paths resolve against the roster file. The runner creates a read-only snapshot, or an empty evidence directory when `source` is omitted for brief-only or web work.
 
-For repository evidence or working copies, select `repository` and an explicit `base_revision` instead of `source`:
+For repository evidence or working copies, select `repository` and an explicit `base_revision` instead of `source`. This roster runs under `flat-peers`:
 
 ```json
 {
@@ -172,7 +173,7 @@ The discussion allowance caps unattended work. Waiting for a host decision at a 
 
 The idle window bounds stalls: a turn is killed only after that long with nothing new written under its attempt directory, which every bundled harness streams to as it works. Silence is sampled once per window, so a stalled turn is killed one to two windows after its last write. Claude streams partial-message deltas, including reasoning, so a long thinking call keeps the capture growing and captures are larger. Codex emits an event per completed item, so a long reasoning phase writes nothing; its window is longer for that reason. Antigravity streams step transitions and response deltas without thinking deltas, and Cursor writes nothing while a model reasons without exposing it, so both share Codex's window. A subagent streams only its finished messages, so its parent can fall silent during one long subagent response; while a Claude participant has a subagent call without a result, silence may last four windows before the turn is killed. `--idle-seconds` overrides every harness with one value and is saved like other limits.
 
-A turn that is killed for idling or exits without a valid envelope is resumed once in the same session, with a runner notice naming the reason and asking it to finish from the work already done; the second attempt has the same idle window. Both attempts are recorded under the same turn ID, and the dispatch event carries `retry_reason`. Native permission denials and indeterminate deliveries are not retried.
+A turn that is killed for idling or exits without a valid envelope is resumed once in the same session, with a runner notice naming the reason and asking it to finish from the work already done; the second attempt has the same idle window. Both attempts are recorded under the same turn ID, and the dispatch event carries `retry_reason`. Permission, quota, authentication and unsupported-capability failures and indeterminate deliveries are not retried.
 
 Stderr reports the run directory at startup; stdout contains the final JSON report. Exit codes: 0 agreed, 1 disagreement, 2 incomplete, 130 interrupted. Startup errors return 2 with null artifact paths if no report could be created.
 

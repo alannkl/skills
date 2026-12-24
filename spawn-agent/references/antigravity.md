@@ -1,9 +1,8 @@
 # Google Antigravity CLI (`agy`)
 
-## Model selection & routing
+## Model selection
 
-- Discover available model IDs and supported `--effort` levels (`low|medium|high|xhigh|max`) with `agy models`; never copy an ID from an example.
-- For any Claude model Antigravity supports (such as Opus or Sonnet), prefer `antigravity` first; fall back to `claude` if `agy` is unavailable, out of usage, or incompatible with the run's settings (such as `--no-web`). Run other Claude models on `claude`.
+- `agy models` lists IDs with an effort suffix, such as `-high`. Pass a listed ID, or the ID without its suffix plus `--effort` (`low|medium|high|xhigh|max`, as listed for that model); a mismatched pair is rejected.
 
 ## Environment & lean mode
 
@@ -14,6 +13,7 @@
 
 - Headless runs cannot prompt: an operation left at `ask` is soft-denied and can exit 0 with only a stderr notice. `run.py` blocks on denied tool steps and surfaces stderr notices.
 - `read-only` allows declared `--read-dir` paths and `read_url(*)` while denying `write_file(*)`, `command(*)`, `execute_url(*)`, `download_url(*)`, and `mcp(*)`, and restricts `--allow` to `read_file(...)` and `read_url(...)`.
+- `read-only` can only read files by path and use the web: no shell, file search, or directory listing. Give it the paths or a file list; `run.py` adds a notice of these limits to the prompt.
 - `edit` uses `--mode accept-edits` with writes scoped to `--cwd` and `--scratch-dir` plus caller `--allow` rules (`action(target)` syntax such as `command(pytest *)`); `full` also allows `command(*)`; `bypass` uses `--dangerously-skip-permissions`.
 - Rejects `--no-web`: Antigravity has no per-run switch that disables web search.
 

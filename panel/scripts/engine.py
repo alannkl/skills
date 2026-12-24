@@ -8,7 +8,7 @@ import re
 import time
 
 from adapters.base import PreDispatchTransient, Terminal, atomic_json, recover_terminal
-from records import Records, digest, snapshot_hash
+from records import Records, digest, launch_settings, pin_model, snapshot_hash
 from execution import ExecutionPolicy
 from workspace import Workspaces, result_hash, worktree_files
 from checks import CheckAdapter
@@ -421,6 +421,7 @@ class Panel:
         person = self.people[pid]
         if result.session_id and person['session_id'] in (None, result.session_id) and not any(p != pid and self.people[p]['session_id'] == result.session_id for p in self.ids):
             person['session_id'] = result.session_id
+            pin_model(person, result.model)
         if block is not None:
             person['delivered'] = sorted(set(person['delivered']) | set(dispatch['data']['input_event_ids']))
             visibility = ['host'] if private else ['all']
@@ -467,7 +468,7 @@ class Panel:
                                            brief_revision=self.brief_revision,
                                            candidate=self.candidate, attempt=attempt,
                                            attempt_dir=str(directory), private=private, retry_reason=retry_reason)
-            settings = dict(self.people[pid]['settings'], cwd=self.workspaces.directories[pid],
+            settings = dict(launch_settings(self.people[pid]), cwd=self.workspaces.directories[pid],
                             capabilities=self.execution.capabilities(), read_dirs=self.people[pid].get('read_dirs', []),
                             schema=self.envelope_schema(pid),
                             scratch_dir=str(self.records.root / 'participants' / pid / 'scratch'),
@@ -503,7 +504,8 @@ class Panel:
                     result = Terminal(recovered.session_id, raw_text=recovered.raw_text,
                                       exit_status=recovered.exit_status, usage=recovered.usage,
                                       outcome='failed' if confirmed else 'indeterminate',
-                                      error='cancelled' if self.stop.is_set() else 'idle deadline reached')
+                                      error='cancelled' if self.stop.is_set() else 'idle deadline reached',
+                                      model=recovered.model, permission_notices=recovered.permission_notices)
                     self.records.append('cancel', self.phase, participant=pid, confirmed_inactive=confirmed,
                                         uncertain_effects=recovered.outcome != 'completed')
                 block = self.ingest(pid, result, dispatch, private)
@@ -726,6 +728,13 @@ class Panel:
                 await asyncio.gather(*(self.cancel_handle(a, h) for a, h in self.active.values()), return_exceptions=True)
         return self.finish(outcome, reason)
 
+    def permission_notices(self):
+        events = self.records.events[self.manifest.get('discussion_start', 0):]
+        turns = {e['id']: e['data']['turn_id'] for e in events if e['kind'] == 'dispatch'}
+        return [{'participant': e['data']['participant'], 'turn': turns.get(e['data']['dispatch_id']), 'notice': notice}
+                for e in events if e['kind'] == 'terminal_result'
+                for notice in e['data']['result'].get('permission_notices', [])]
+
     def finish(self, outcome, reason):
         if self.stop.is_set():
             outcome, reason = 'interrupted', 'Host requested stop'
@@ -750,6 +759,9 @@ class Panel:
                   'usage_limits': self.manifest['usage_limits'],
                   'usage': [{'participant': e['data']['participant'], 'usage': e['data']['result']['usage']}
                             for e in self.records.events[self.manifest.get('discussion_start', 0):] if e['kind'] == 'terminal_result'],
+                  'models': {pid: {'requested': person['settings']['model'], 'pinned': person.get('pinned_model')}
+                             for pid, person in self.people.items()},
+                  'permission_notices': self.permission_notices(),
                   'events': str(self.records.log), 'manifest': str(self.records.root / 'manifest.json'),
                   'failures': [e['data'] for e in self.records.events[self.manifest.get('discussion_start', 0):] if e['kind'] == 'terminal_result' and not e['data']['valid']],
                   'cancellations': [e['data'] for e in self.records.events[self.manifest.get('discussion_start', 0):] if e['kind'] == 'cancel'],
