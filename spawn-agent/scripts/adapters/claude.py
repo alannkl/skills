@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import sys
 
-from .base import HarnessAdapter, RunResult, session_uuid, structured
+from .base import HarnessAdapter, RunResult, session_uuid
 
 SKILL_ROOTS = ('~/.claude/skills', '~/.agents/skills')
 CLAUDE_READ_ONLY_ALLOW_PATTERN = re.compile(
@@ -69,15 +69,17 @@ class ClaudeAdapter(HarnessAdapter):
         ))
 
     def environment(self, settings):
+        # An app that embeds Claude Code sets this; a child that inherits it logs its prompts as that app's.
+        env = {key: value for key, value in os.environ.items() if key != 'CLAUDE_CODE_ENTRYPOINT'}
         ttl = settings.get('prompt_cache_ttl')
         if not ttl:
-            return None
+            return env
         if ttl != '5m' and os.environ.get('FORCE_PROMPT_CACHING_5M'):
             print(json.dumps({
                 'warning': f'prompt_cache_ttl {ttl} requested, but FORCE_PROMPT_CACHING_5M is set in the '
                            'runner environment and may hold the cache at 5 minutes'
             }), file=sys.stderr, flush=True)
-        return dict(os.environ, CLAUDE_CODE_PROMPT_CACHE_TTL=ttl)
+        return dict(env, CLAUDE_CODE_PROMPT_CACHE_TTL=ttl)
 
     def command(self, session_id, settings):
         self.check(settings)
@@ -199,6 +201,9 @@ class ClaudeAdapter(HarnessAdapter):
                 and not (e.get('type') == 'result' and e.get('is_error'))
                 for e in events
             )
+            for e in events:
+                if e.get('type') == 'system' and e.get('subtype') == 'init' and isinstance(e.get('model'), str):
+                    result.model = e['model'] or None
             results = [e for e in events if e.get('type') == 'result']
             if not results:
                 raise ValueError('stream ended without a terminal result event')
@@ -217,11 +222,11 @@ class ClaudeAdapter(HarnessAdapter):
             result.usage = {'tokens': data.get('usage', {}), 'cost_usd': data.get('total_cost_usd')}
             denials = data.get('permission_denials') or []
             if denials:
-                result.permission_notices = [describe_denial(item) for item in denials]
-                result.outcome = 'blocked'
-                result.error_kind = 'permission_denied'
-                result.error = f'{len(denials)} tool call(s) were denied permission; see captured output'
-                return result
+                return self.block(
+                    result, [describe_denial(item) for item in denials],
+                    f'{len(denials)} tool call(s) were denied permission; see captured output',
+                    native=data.get('structured_output'), schema_required=schema_required,
+                )
             if code != 0 or data.get('is_error') is not False or data.get('subtype') != 'success':
                 detail_parts = []
                 if isinstance(data.get('result'), str) and data['result'].strip():
@@ -249,11 +254,7 @@ class ClaudeAdapter(HarnessAdapter):
                 result.error_kind = 'invalid_output'
                 return result
             if schema_required:
-                so = data.get('structured_output')
-                block = so if isinstance(so, dict) else structured(result.text)
-                if not isinstance(block, dict):
-                    raise ValueError('structured output must be an object')
-                result.structured_output = block
+                result.structured_output = self.structured_reply(result.text, data.get('structured_output'))
             else:
                 result.structured_output = None
             result.outcome = 'completed'

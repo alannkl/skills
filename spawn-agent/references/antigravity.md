@@ -14,6 +14,7 @@
 
 - Headless runs cannot prompt: an operation left at `ask` is soft-denied and can exit 0 with only a stderr notice. `run.py` blocks on denied tool steps and surfaces stderr notices.
 - `read-only` allows declared `--read-dir` paths and `read_url(*)` while denying `write_file(*)`, `command(*)`, `execute_url(*)`, `download_url(*)`, and `mcp(*)`, and restricts `--allow` to `read_file(...)` and `read_url(...)`.
+- `read-only` can only read files by path and use the web: no shell, file search, or directory listing. Give it the paths or a file list; `run.py` adds a notice of these limits to the prompt.
 - `edit` uses `--mode accept-edits` with writes scoped to `--cwd` and `--scratch-dir` plus caller `--allow` rules (`action(target)` syntax such as `command(pytest *)`); `full` also allows `command(*)`; `bypass` uses `--dangerously-skip-permissions`.
 - Rejects `--no-web`: Antigravity has no per-run switch that disables web search.
 

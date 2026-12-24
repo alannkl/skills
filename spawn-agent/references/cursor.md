@@ -3,7 +3,7 @@
 ## Model selection
 
 - Discover account-specific model IDs with `agent models`. Effort is encoded in the model ID (such as `grok-4.7-high`); `run.py` rejects `--effort`.
-- Never select a GPT or Claude model on Cursor; run those on Codex, Antigravity, or Claude Code.
+- Never select a GPT or Claude model on Cursor; `run.py` rejects them. Run those on Codex, Antigravity, or Claude Code.
 
 ## Environment & lean mode
 

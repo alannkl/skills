@@ -7,6 +7,12 @@ from .base import DENIAL_PATTERN, HarnessAdapter, RunResult, structured
 
 SKILL_ROOTS = ('~/.agents/skills', '~/.gemini/skills', '~/.claude/skills')
 AGY_READ_ONLY_ALLOW_PATTERN = re.compile(r'^(?:read_file|read_url)\([^)]+\)$')
+# The init event lists tools a read-only session cannot use, so the model tries them unless told.
+READ_ONLY_NOTICE = (
+    '\n\nRunner notice: this session has no shell, file search or directory listing, even if such tools are listed. '
+    'A command call is denied and voids the run. Read files by path with read_file; the web stays available. '
+    'If you need a path you were not given, name it in your reply.\n'
+)
 
 
 def skill_roots(home=None):
@@ -34,6 +40,12 @@ class AntigravityAdapter(HarnessAdapter):
                         f'--allow {rule!r} is not permitted in antigravity --mode read-only; '
                         'only read_file(...) and read_url(...) rules are allowed'
                     )
+
+    def prepare_prompt(self, prompt, settings):
+        # Appended, so a prompt that opens with a slash command still does.
+        if settings.get('mode', 'read-only') == 'read-only':
+            return prompt + READ_ONLY_NOTICE
+        return prompt
 
     def session_unavailable(self, stderr, session_id):
         return bool(re.fullmatch(
@@ -162,7 +174,7 @@ class AntigravityAdapter(HarnessAdapter):
             data = results[-1].get('result') if results and isinstance(results[-1].get('result'), dict) else None
             if data and isinstance(data.get('response'), str):
                 result.text = data['response']
-            elif results:
+            elif results or denials:
                 deltas = []
                 for e in events:
                     update = e.get('step_update') if e.get('event') == 'step_update' else None
@@ -172,11 +184,8 @@ class AntigravityAdapter(HarnessAdapter):
                     result.text = ''.join(deltas)
 
             if denials:
-                result.permission_notices = denials
-                result.outcome = 'blocked'
-                result.error_kind = 'permission_denied'
-                result.error = 'native tool permission denied; see captured output'
-                return result
+                return self.block(result, denials, 'native tool permission denied; see captured output',
+                                  native=(data or {}).get('structured_output'), schema_required=schema_required)
 
             if len(results) != 1 or not isinstance(data, dict):
                 raise ValueError('expected exactly one terminal result event')
@@ -235,7 +244,8 @@ class AntigravityAdapter(HarnessAdapter):
                 result.error_kind = 'invalid_output'
                 return result
 
-            self._finalize_structured(result, data.get('structured_output'), schema_required)
+            if schema_required:
+                result.structured_output = self.structured_reply(result.text, data.get('structured_output'))
             result.outcome = 'completed'
         except (ValueError, AttributeError, TypeError) as exc:
             result.error = f'Malformed Antigravity output: {exc}'
@@ -268,7 +278,8 @@ class AntigravityAdapter(HarnessAdapter):
             result.error_kind = 'invalid_output'
             return result
         try:
-            self._finalize_structured(result, data.get('structured_output'), schema_required)
+            if schema_required:
+                result.structured_output = self.structured_reply(result.text, data.get('structured_output'))
         except ValueError as exc:
             result.error = f'Malformed Antigravity output: {exc}'
             result.error_kind = 'invalid_output'
@@ -276,18 +287,13 @@ class AntigravityAdapter(HarnessAdapter):
         result.outcome = 'completed'
         return result
 
-    def _finalize_structured(self, result, structured_output, schema_required):
-        if schema_required:
-            block = structured_output if isinstance(structured_output, dict) else structured(result.text)
-            if not isinstance(block, dict):
-                raise ValueError('structured output must be an object')
-            if isinstance(structured_output, dict) and set(block) == {'text'} and isinstance(block['text'], str):
-                try:
-                    inner = structured(block['text'])
-                except ValueError:
-                    inner = None
-                if isinstance(inner, dict) and set(inner) == {'text'} and isinstance(inner['text'], str):
-                    block = inner
-            result.structured_output = block
-        else:
-            result.structured_output = None
+    def structured_reply(self, text, native=None):
+        block = super().structured_reply(text, native)
+        if isinstance(native, dict) and set(block) == {'text'} and isinstance(block['text'], str):
+            try:
+                inner = structured(block['text'])
+            except ValueError:
+                inner = None
+            if isinstance(inner, dict) and set(inner) == {'text'} and isinstance(inner['text'], str):
+                block = inner
+        return block

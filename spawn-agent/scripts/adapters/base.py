@@ -216,6 +216,7 @@ def classify_error_kind(error, stderr=''):
 class RunResult:
     outcome: str = 'failed'
     harness: str = ''
+    model: str | None = None  # exact model the harness confirmed, never the requested one
     session_id: str | None = None
     exit_status: int | None = None
     text: str = ''
@@ -261,20 +262,38 @@ class HarnessAdapter:
     def parse(self, output, code, session_id, *, stderr='', schema_required=False):
         raise NotImplementedError
 
+    def structured_reply(self, text, native=None):
+        """The reply object from the harness's structured output field, else from its text; ValueError if neither parses."""
+        return native if isinstance(native, dict) else structured(text)
+
+    def block(self, result, notices, error, *, native=None, schema_required=False):
+        """Mark a turn with denied tool calls as blocked, keeping whatever reply it still gave."""
+        result.permission_notices = notices
+        result.outcome = 'blocked'
+        result.error_kind = 'permission_denied'
+        result.error = error
+        if schema_required:
+            try:
+                result.structured_output = self.structured_reply(result.text, native)
+            except ValueError:
+                pass
+        return result
+
 
 def finalize_result(adapter, output, stderr, code, expected_session, *, schema_required=False, schema=None):
     require_schema = schema_required or (schema is not None)
     result = adapter.parse(output, code, expected_session, stderr=stderr, schema_required=require_schema)
     result.harness = adapter.name
     result.protocol_version = PROTOCOL_VERSION
-    if result.outcome == 'completed' and schema is not None:
+    if schema is not None and (result.outcome == 'completed' or result.structured_output is not None):
         try:
             validate_schema(result.structured_output, schema)
         except ValueError as exc:
-            result.outcome = 'failed'
-            result.error_kind = 'invalid_output'
-            result.error = f'Structured output failed JSON Schema validation: {exc}'
             result.structured_output = None
+            if result.outcome == 'completed':
+                result.outcome = 'failed'
+                result.error_kind = 'invalid_output'
+                result.error = f'Structured output failed JSON Schema validation: {exc}'
     if (
         expected_session
         and code != 0

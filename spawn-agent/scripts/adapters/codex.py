@@ -6,7 +6,7 @@ import re
 import shutil
 import subprocess
 
-from .base import HarnessAdapter, RunResult, structured
+from .base import HarnessAdapter, RunResult
 
 CODEX_DENIAL_MARKERS = ('permission denied', 'approval denied', 'sandbox denied', 'rejected by policy')
 SAFE_MCP_KEY = re.compile(r'^[A-Za-z0-9_-]+$')
@@ -187,11 +187,8 @@ class CodexAdapter(HarnessAdapter):
                     texts.append(msg_text)
             result.text = texts[-1] if texts else ''
             if denials:
-                result.permission_notices = denials
-                result.outcome = 'blocked'
-                result.error_kind = 'permission_denied'
-                result.error = 'Native tool permission denied; see captured output'
-                return result
+                return self.block(result, denials, 'Native tool permission denied; see captured output',
+                                  schema_required=schema_required)
             if turn_errors:
                 result.error = f"Codex reported {'; '.join(turn_errors)}"
                 return result
@@ -207,7 +204,7 @@ class CodexAdapter(HarnessAdapter):
             if not texts:
                 raise ValueError('stream carries no agent_message')
             if schema_required:
-                result.structured_output = structured(result.text)
+                result.structured_output = self.structured_reply(result.text)
             result.outcome = 'completed'
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             result.error = f'Invalid Codex terminal output: {exc}'

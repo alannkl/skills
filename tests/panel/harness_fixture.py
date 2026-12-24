@@ -17,6 +17,9 @@ raw = sys.stdin.read()
 if '--trust' in args:
     # Cursor receives the schema in its prompt.
     raw = raw.split('\n\nReturn only one JSON object matching this JSON Schema')[0]
+if '--input-format' in args:
+    # Antigravity receives the read-only notice in its prompt.
+    raw = raw.split('\n\nRunner notice: this session has no shell')[0]
 if raw in ('RESUME_MISSING', 'RESUME_WRONG_ID', 'RESUME_TRANSIENT', 'RESUME_BLOCKED', 'RESUME_WITH_ACTIVITY'):
     is_codex = 'exec' in args
     is_agy = '--input-format' in args

@@ -1,9 +1,13 @@
 """Cursor Agent (`agent -p`) headless adapter."""
 import json
+import re
 
-from .base import HarnessAdapter, RunResult, SANDBOX_ERROR_PATTERN, structured
+from .base import HarnessAdapter, RunResult, SANDBOX_ERROR_PATTERN
 
 SCHEMA_INSTRUCTION = '\n\nReturn only one JSON object matching this JSON Schema, with no other text:\n'
+
+# Whole tokens, bounded by anything but a letter: gpt5 and openai/gpt-6 match, octopus does not.
+UNSUPPORTED_MODEL_PATTERN = re.compile(r'(?<![a-z])(?:gpt|claude|opus|sonnet|haiku|fable)(?![a-z])', re.IGNORECASE)
 
 
 class CursorAdapter(HarnessAdapter):
@@ -23,6 +27,11 @@ class CursorAdapter(HarnessAdapter):
             raise ValueError('Cursor has no per-run switch that disables web search; run with web enabled')
         if settings.get('effort'):
             raise ValueError('Cursor takes effort through the model ID rather than --effort')
+        model = settings.get('model') or ''
+        if UNSUPPORTED_MODEL_PATTERN.search(model):
+            raise ValueError(
+                f'Model {model!r} is not run on Cursor; run GPT models on Codex and Claude models on Claude Code'
+            )
         if settings.get('allow'):
             raise ValueError('Cursor has no per-tool --allow allowlist')
 
@@ -101,11 +110,8 @@ class CursorAdapter(HarnessAdapter):
                 result.text = results[-1]['result']
 
             if denials:
-                result.permission_notices = denials
-                result.outcome = 'blocked'
-                result.error_kind = 'permission_denied'
-                result.error = 'native tool permission denied; see captured output'
-                return result
+                return self.block(result, denials, 'native tool permission denied; see captured output',
+                                  schema_required=schema_required)
             if len(results) != 1:
                 raise ValueError(f'stream holds {len(results)} terminal result events')
             if events[-1] is not results[0]:
@@ -131,7 +137,7 @@ class CursorAdapter(HarnessAdapter):
                 result.error_kind = 'invalid_output'
                 return result
             if schema_required:
-                result.structured_output = structured(result.text)
+                result.structured_output = self.structured_reply(result.text)
             result.outcome = 'completed'
         except (ValueError, AttributeError, TypeError) as exc:
             result.error = f'Malformed Cursor output: {exc}'

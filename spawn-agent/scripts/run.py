@@ -478,6 +478,7 @@ def execute_run(args, adapter, settings):
                 result = RunResult(
                     outcome=outcome,
                     harness=adapter.name,
+                    model=partial.model,
                     session_id=partial.session_id,
                     exit_status=code,
                     text=partial.text,
@@ -533,12 +534,14 @@ def execute_run(args, adapter, settings):
             elif launched_proc is not None and separate_group and confirmed_inactive is None:
                 confirmed_inactive = _group_is_dead(launched_proc.pid)
             preserved_session = (parsed_result.session_id if parsed_result and parsed_result.session_id else expected_session)
+            preserved_model = parsed_result.model if parsed_result else None
             preserved_usage = parsed_result.usage if parsed_result else {}
             preserved_text = parsed_result.text if parsed_result else ''
             preserved_activity = parsed_result.had_activity if parsed_result is not None else (launched_proc is not None)
             result = RunResult(
                 outcome='indeterminate',
                 harness=adapter.name,
+                model=preserved_model,
                 session_id=preserved_session,
                 exit_status=code if code is not None else (launched_proc.poll() if launched_proc is not None else None),
                 text=preserved_text,
