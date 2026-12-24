@@ -13,6 +13,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -82,10 +83,18 @@ class Repo:
             self.root = self.git("-C", directory, "rev-parse", "--show-toplevel")
         except ScopeError as error:
             raise ScopeError(f"{directory} is not inside a usable Git repository: {error}")
+        # `git diff` rewrites the index to refresh cached timestamps, so every command reads a private copy.
+        self.scratch = tempfile.TemporaryDirectory(prefix="resolve-scope-")
+        index = Path(self.root, self.git("rev-parse", "--git-path", "index"))
+        self.index = Path(self.scratch.name, "index")
+        if index.exists():
+            shutil.copyfile(index, self.index)
 
     def run(self, *args, check=True):
-        completed = subprocess.run(["git", *args], cwd=getattr(self, "root", None), capture_output=True,
-                                   env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+        if hasattr(self, "index"):
+            env["GIT_INDEX_FILE"] = str(self.index)
+        completed = subprocess.run(["git", *args], cwd=getattr(self, "root", None), capture_output=True, env=env)
         if check and completed.returncode != 0:
             raise ScopeError(completed.stderr.decode("utf-8", "replace").strip() or f"git {' '.join(args)} failed")
         return completed
@@ -124,8 +133,8 @@ class Repo:
         return [path for path in self.git("ls-files", "--others", "--exclude-standard", "-z").split("\0") if path]
 
     def local_edits(self):
-        """Staged, unstaged and untracked states per path, renames as both paths. Unlike `git diff`, `git status` without optional locks never rewrites the index."""
-        records = self.git("--no-optional-locks", "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none").split("\0")
+        """Staged, unstaged and untracked states per path, renames as both paths."""
+        records = self.git("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none").split("\0")
         edits = {}
         for record in filter(None, records):
             index, disk, path = record[0], record[1], record[3:]

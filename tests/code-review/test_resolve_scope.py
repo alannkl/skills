@@ -183,6 +183,21 @@ class ResolveScope(unittest.TestCase):
                 self.assertEqual((code, result["excluded"]), (0, []))
                 self.assertEqual((self.repo.root / ".git" / "index").read_bytes(), index)
 
+    def test_no_scope_rewrites_the_index(self):
+        """Given a tracked file whose timestamp alone changed beside a real edit, when any scope or the default is resolved, then the index file keeps its bytes and the scope is what it was."""
+        self.two_commits_ahead()
+        for edit, expected in ((None, "upstream"), ("disk\n", "worktree")):
+            if edit:
+                self.repo.write("new.txt", edit)
+            for scope in [(), ("--scope", "staged"), ("--scope", "worktree"), ("--scope", "branch")]:
+                with self.subTest(edit=edit, scope=scope):
+                    os.utime(self.repo.root / "a.txt", (1, 1))
+                    index = (self.repo.root / ".git" / "index").read_bytes()
+                    _, result = self.resolve(*scope)
+                    self.assertEqual((self.repo.root / ".git" / "index").read_bytes(), index)
+                    if not scope:
+                        self.assertEqual(result["rung"], expected)
+
     def test_head_not_checked_out_excludes_nothing(self):
         """Given a dirty tree, when the scope's head is another commit, then the unrelated local edits are not listed."""
         self.two_commits_ahead()
