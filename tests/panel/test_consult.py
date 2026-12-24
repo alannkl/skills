@@ -19,6 +19,10 @@ def run(*args, expect=0):
     return json.loads(result.stdout)
 
 
+def reply(outcome):
+    return Path(outcome['reply']).read_text()
+
+
 @contextmanager
 def consultation(harness='claude', web_args=()):
     with tempfile.TemporaryDirectory() as directory:
@@ -115,7 +119,7 @@ class ConsultBehavior(unittest.TestCase):
                 result = run(*base, 'reopen', str(c), '--question', str(root / 'question.md'))
                 self.assertTrue(result['reopened'])
                 self.assertEqual(result['turn'], 2)
-                self.assertIn('new user decision', result['text'])
+                self.assertIn('new user decision', reply(result))
                 manifest = json.loads((c / 'consult.json').read_text())
                 self.assertEqual(manifest['status'], 'open')
                 for key in ('session_id', 'settings', 'harness', 'read_dirs', 'web'):
@@ -255,14 +259,14 @@ class ConsultBehavior(unittest.TestCase):
                 opened = run(*base, 'open', str(root / 'c'), '--harness', 'fixture', '--model', 'fixture', *effort,
                              '--brief', str(root / 'brief.md'), '--read', str(root / 'repo'))
                 self.assertTrue(opened['ok'], opened)
-                self.assertIn('where is the risk?', opened['text'])
-                self.assertIn(str(root / 'repo'), opened['text'], 'the consultant is told what it may read')
+                self.assertIn('where is the risk?', reply(opened))
+                self.assertIn(str(root / 'repo'), reply(opened), 'the consultant is told what it may read')
                 manifest = json.loads((root / 'c' / 'consult.json').read_text())
                 self.assertTrue(manifest['session_id'])
                 asked = run(*base, 'ask', str(root / 'c'), '--question', str(root / 'question.md'), '--attach', str(root / 'notes.txt'))
                 self.assertTrue(asked['ok'], asked)
-                self.assertIn('is the retry safe?', asked['text'])
-                self.assertIn('ATTACHED EVIDENCE LINE', asked['text'])
+                self.assertIn('is the retry safe?', reply(asked))
+                self.assertIn('ATTACHED EVIDENCE LINE', reply(asked))
                 self.assertEqual(json.loads((root / 'c' / 'consult.json').read_text())['session_id'], manifest['session_id'])
                 commands = [json.loads(p.read_text()) for p in sorted((root / 'c' / 'turns').glob('t*/command.json'))]
                 self.assertEqual(len(commands), 2)

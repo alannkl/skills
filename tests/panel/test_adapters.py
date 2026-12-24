@@ -190,6 +190,21 @@ class AdapterBehavior(unittest.TestCase):
             self.assertEqual((old.outcome, old.session_id, old.block), ('completed', 'old-sid', {'text': 'old'}))
         self.run_scenario(scenario)
 
+    def test_confirmed_model_and_permission_notices_reach_the_terminal(self):
+        """Given a result envelope with a confirmed model and permission notices, completed or blocked, when read, then both are kept with a blocked reply; an envelope without them still loads and a mistyped one is indeterminate."""
+        adapter = production_adapters()['claude']
+        envelope = {'protocol_version': 1, 'harness': 'claude', 'outcome': 'completed', 'session_id': 's', 'exit_status': 0,
+                    'text': '{"text":"ok"}', 'structured_output': {'text': 'ok'}, 'error': '', 'usage': {}}
+        old = adapter._to_terminal(envelope)
+        self.assertEqual((old.outcome, old.model, old.permission_notices), ('completed', None, []))
+        reported = {'model': 'claude-opus-5-6', 'permission_notices': ['Read: denied']}
+        for outcome in ('completed', 'blocked'):
+            terminal = adapter._to_terminal(dict(envelope, outcome=outcome, **reported))
+            self.assertEqual((terminal.outcome, terminal.model, terminal.permission_notices, terminal.block),
+                             (outcome, 'claude-opus-5-6', ['Read: denied'], {'text': 'ok'}))
+        for wrong in ({'model': 5}, {'permission_notices': 'Read'}, {'permission_notices': [5]}):
+            self.assertEqual(adapter._to_terminal(dict(envelope, **wrong)).outcome, 'indeterminate')
+
     def test_wrapper_crash_or_malformed_output_is_indeterminate(self):
         """Given a broken wrapper script or invalid result envelope, when invoked, then report indeterminate so engine never retries blindly."""
         adapter = production_adapters()['claude']

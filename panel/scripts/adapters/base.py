@@ -41,6 +41,8 @@ class Terminal:
     error_kind: str | None = None
     had_activity: bool = False
     confirmed_inactive: bool | None = None
+    model: str | None = None  # exact model the harness confirmed, never the requested one
+    permission_notices: list[str] = field(default_factory=list)
 
 
 @dataclass
