@@ -1,7 +1,5 @@
 # Production Operations Review Overlay
 
-Use this overlay when a change affects reliability, background jobs, queues, schedulers, external services, retries, timeouts, migrations, observability, incident response, or high-volume paths.
-
 ## Review Focus
 
 - Failure modes: check partial failure, dependency outage, network errors, retry storms, duplicate delivery, poison messages, clock skew, and resource exhaustion. For a batch or loop, trace a case where one item succeeds and a later item fails: what happens to the first item's retry, delivery, loss, or duplication.

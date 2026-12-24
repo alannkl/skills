@@ -1,7 +1,5 @@
 # Frontend / UI Review Overlay
 
-Use this overlay when a change affects rendered UI, user interaction, forms, navigation, client state, accessibility, responsive layout, or browser behavior.
-
 ## Review Focus
 
 - User workflow: check the real task path, including entry state, editing, saving, cancellation, validation, errors, loading, empty states, disabled states, and recovery.

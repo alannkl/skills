@@ -1,7 +1,5 @@
 # Trust Boundaries Review Overlay
 
-Use this overlay when a change affects authorization, authentication, secrets, personal data, input validation, CI workflows, infrastructure configuration, dependencies, permissions, network boundaries, uploads, webhooks, or privileged operations.
-
 ## Review Focus
 
 - Boundary identification: identify which inputs, identities, services, files, URLs, dependencies, and generated outputs are untrusted.
