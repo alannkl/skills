@@ -2,11 +2,12 @@
 """Indexes the messages the user typed in recent agent sessions, across harnesses.
 
 Reads Claude Code, Codex, Cursor CLI and Antigravity CLI logs under $HOME
-read-only and keeps only messages a person typed: no injected context, tool
-results, subagent or headless prompts. Splits them into time slices for
-collectors and lists every session active in each slice. Message text goes to
-files only; stdout carries counts and paths. Files that lack a format's markers
-are counted as unrecognized, never guessed.
+read-only and drops injected context, tool results, subagent and headless
+prompts. Each message kept is marked typed, or uncertain when its log cannot
+show that a person typed it. Splits them into time slices for collectors and
+lists every session active in each slice. Message text goes to files only;
+stdout carries counts and paths. Files that lack a format's markers are counted
+as unrecognized, never guessed.
 """
 import argparse
 import datetime as dt
@@ -21,7 +22,11 @@ DEFAULT_DAYS = 14
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 INVOCATION = re.compile(r"^\s*(?:<command-message>retrospect</command-message>|\[?[/$]retrospect\b)")
 LIMITS = {
-    "cursor": "headless runs (agent -p) are indistinguishable from typed sessions; tool results are not logged",
+    "claude-code": "an embedding app can send prompts nobody typed with the same tags as typed ones, and command-line "
+                   "runs started from inside an app can carry its name",
+    "codex": "an embedding app can send prompts nobody typed, such as scheduled ones, that look the same as typed ones",
+    "cursor": "headless runs (agent -p) are indistinguishable from typed sessions, so every message is uncertain; "
+              "tool results are not logged",
     "antigravity": "tool-call and subagent steps are unverified",
 }
 
@@ -37,8 +42,11 @@ def main():
         return 2
     project = str(Path(args.project).expanduser().resolve()) if args.project else None
     since = window["since"]
+    answers, answer_problems = read_app_answers(home / ".agents" / "retrospect-apps")
 
-    readers = {"claude-code": read_claude, "codex": read_codex, "cursor": read_cursor, "antigravity": read_antigravity}
+    readers = {"claude-code": lambda home, since: read_claude(home, since, answers),
+               "codex": lambda home, since: read_codex(home, since, answers),
+               "cursor": read_cursor, "antigravity": read_antigravity}
     harnesses, messages, sessions = {}, [], []
     for name, reader in readers.items():
         harvest = reader(home, since)
@@ -46,14 +54,16 @@ def main():
         messages += harvest.messages
         sessions += harvest.sessions
 
+    invoking = {session_key(m) for m in messages if INVOCATION.match(m["text"])}
     in_scope = lambda item: item["time" if "time" in item else "last"] >= since and matches_project(item["project"], project)
     messages = [m for m in messages if in_scope(m)]
     sessions = [s for s in sessions if in_scope(s)]
-    excluded = sorted({(m["harness"], m["session"]) for m in messages if INVOCATION.match(m["text"])})
-    messages = sorted((m for m in messages if (m["harness"], m["session"]) not in excluded), key=lambda m: m["time"])
-    sessions = [s for s in sessions if (s["harness"], s["session"]) not in excluded]
+    excluded = sorted(invoking & {session_key(item) for item in messages + sessions})
+    messages = sorted((m for m in messages if session_key(m) not in invoking), key=lambda m: m["time"])
+    sessions = [s for s in sessions if session_key(s) not in invoking]
     for name in harnesses:
-        harnesses[name]["messages"] = sum(m["harness"] == name for m in messages)
+        kept = [m["provenance"] for m in messages if m["harness"] == name]
+        harnesses[name].update(messages=len(kept), uncertain_messages=kept.count("uncertain"))
 
     out = Path(args.out).expanduser() if args.out else home / ".tmp" / "retrospect" / until.strftime("%Y%m%dT%H%M%SZ")
     out.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -61,11 +71,14 @@ def main():
         "window": {**window, "since": iso(since), "until": iso(until)},
         "project": project,
         "harnesses": harnesses,
+        "apps": count_apps(messages, sessions, answers),
         "excluded_sessions": [{"harness": h, "session": s} for h, s in excluded],
         "projects": count_projects(messages),
         "slices": write_slices(out, messages, sessions, args.slices, since, until),
         "out": str(out),
     }
+    if answer_problems:
+        summary["app_answer_problems"] = answer_problems
     (out / "summary.json").write_text(json.dumps(summary, indent=2))
     print(json.dumps(summary, indent=2))
     return 0
@@ -73,13 +86,15 @@ def main():
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Index user-typed messages from recent agent sessions into time slices.",
-        epilog="Exits 0 with a JSON summary on stdout (window, per-harness status and counts, excluded sessions, "
-               "message counts per project, slice files); 2 for an unusable --since or --focus. The window starts at "
-               f"the later of {DEFAULT_DAYS} days ago, the time in ~/.agents/retrospect-last-run and, with --focus, "
-               "the time in ~/.agents/retrospect-last-run-<slug>, unless --since is given. "
-               "Sessions that invoke retrospect are excluded. Each slice-<n>.json holds its messages and the sessions "
-               "active in its time range; message text never reaches stdout.",
+        description="Index the user's messages from recent agent sessions into time slices.",
+        epilog="Exits 0 with a JSON summary on stdout (window, per-harness status and counts, embedding apps, excluded "
+               "sessions, message counts per project, slice files); 2 for an unusable --since or --focus. The window "
+               f"starts at the later of {DEFAULT_DAYS} days ago, the time in ~/.agents/retrospect-last-run and, with "
+               "--focus, the time in ~/.agents/retrospect-last-run-<slug>, unless --since is given. "
+               "Sessions that invoke retrospect are excluded. ~/.agents/retrospect-apps holds one '<app> typed' or "
+               "'<app> not-typed' line per app that embeds Claude Code or Codex; an app without a line is uncertain. "
+               "Each slice-<n>.json holds its messages and the sessions active in its time range; message text never "
+               "reaches stdout.",
     )
     parser.add_argument("--since", help="Window start, ISO 8601 date or time; naive values are local time")
     parser.add_argument("--project", help="Keep only sessions in this directory or below it")
@@ -120,28 +135,50 @@ def resolve_window(since_arg, stamp_paths, until):
     return window
 
 
+def read_app_answers(path):
+    """The user's answer per embedding app, plus a report of each line that gives no usable answer."""
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except FileNotFoundError:
+        return {}, []
+    except OSError as error:
+        return {}, [f"{path} is unreadable: {error.strerror}"]
+    given, problems = {}, []
+    for number, line in enumerate(lines, 1):
+        words = line.strip().rsplit(None, 1)
+        if len(words) == 2 and words[1] in ("typed", "not-typed"):
+            given.setdefault(words[0], set()).add(words[1])
+        elif words:
+            problems.append(f"{path} line {number} is not '<app> typed' or '<app> not-typed'; ignored")
+    problems += [f"{path} answers both typed and not-typed for {app}; ignored"
+                 for app, seen in given.items() if len(seen) > 1]
+    return {app: seen.pop() for app, seen in given.items() if len(seen) == 1}, problems
+
+
 class Harvest:
-    """What one harness reader found: typed messages, sessions and file counts."""
+    """What one harness reader found: messages, sessions, file counts and any gap in its evidence."""
 
     def __init__(self, root):
         self.root = root
         self.messages, self.sessions = [], []
         self.files = self.unrecognized = self.headless = self.subagent = 0
+        self.gap = None
 
-    def add_session(self, harness, session, project, transcript, role, times):
+    def add_session(self, harness, session, project, transcript, role, times, app=None):
         if not times:
             return
         self.files += 1
         self.headless += role == "headless"
         self.subagent += role == "subagent"
         self.sessions.append({"harness": harness, "session": session, "project": project, "transcript": str(transcript),
-                              "role": role, "first": min(times), "last": max(times)})
+                              "role": role, "first": min(times), "last": max(times), **({"app": app} if app else {})})
 
-    def add_message(self, harness, session, project, transcript, time, text):
+    def add_message(self, harness, session, project, transcript, time, text, provenance, app=None):
         text = text.strip()
         if text:
             self.messages.append({"harness": harness, "session": session, "project": project,
-                                  "transcript": str(transcript), "time": time, "text": text})
+                                  "transcript": str(transcript), "time": time, "text": text,
+                                  "provenance": provenance, **({"app": app} if app else {})})
 
     def report(self, limits):
         if not self.root.is_dir():
@@ -151,6 +188,8 @@ class Harvest:
                   "subagent": self.subagent, "unrecognized_files": self.unrecognized}
         if limits:
             report["limits"] = limits
+        if self.gap:
+            report["gap"] = self.gap
         return report
 
 
@@ -158,7 +197,7 @@ class Harvest:
 IDE_BLOCK = re.compile(r"<ide_[a-z_]+>.*?</ide_[a-z_]+>\s*", re.S)
 
 
-def read_claude(home, since):
+def read_claude(home, since, answers):
     harvest = Harvest(home / ".claude" / "projects")
     for path in recent(harvest.root.glob("*/*/subagents/*.jsonl"), since):
         records = list(jsonl(path))
@@ -166,48 +205,85 @@ def read_claude(home, since):
     for path in recent(harvest.root.glob("*/*.jsonl"), since):
         records = list(jsonl(path))
         users = [r for r in records if r.get("type") == "user"]
-        has_origin = any("origin" in r for r in users)
-        if any(r.get("entrypoint") == "sdk-cli" for r in records) or (
-                not has_origin and any(r.get("promptSource") == "sdk" for r in users)):
+        app, provenance = None, "typed"
+        if any((r.get("entrypoint") or "").startswith("sdk-") for r in records):
             role = "headless"
-        elif users and not has_origin:
+        elif any(origin_kind(r) == "human" for r in users):
+            role = "interactive"
+        elif any(app_tagged(r) for r in users):
+            app = first_value([r for r in users if app_tagged(r)] + records, "entrypoint")
+            role = "headless" if app is None or answers.get(app) == "not-typed" else "interactive"
+            provenance = answers.get(app, "uncertain")
+        elif users and not any("origin" in r for r in users):
             harvest.unrecognized += 1
             continue
         else:
             role = "interactive"
         session = first_value(records, "sessionId") or path.stem
-        harvest.add_session("claude-code", session, first_value(records, "cwd"), path, role, claude_times(records))
+        harvest.add_session("claude-code", session, first_value(records, "cwd"), path, role, claude_times(records), app)
         if role != "interactive":
             continue
         for record in records:
-            text = claude_typed_text(record)
+            text = app_prompt_text(record) if app else claude_typed_text(record)
             if text is not None:
                 harvest.add_message("claude-code", session, record.get("cwd"), path, parse_time(record["timestamp"]),
-                                    IDE_BLOCK.sub("", text))
+                                    IDE_BLOCK.sub("", text), provenance, app)
     return harvest
 
 
 def claude_typed_text(record):
     if record.get("type") == "user":
-        content = (record.get("message") or {}).get("content")
-        if ((record.get("origin") or {}).get("kind") != "human" or record.get("isSidechain") or record.get("isMeta")
-                or record.get("toolUseResult") is not None
-                or isinstance(content, list) and content and content[0].get("type") == "tool_result"):
-            return None
-        return block_text(content)
+        return None if origin_kind(record) != "human" or claude_injected(record) else claude_text(record)
     attachment = record.get("attachment") or {}
     if (record.get("type") == "attachment" and attachment.get("type") == "queued_command"
-            and (attachment.get("origin") or {}).get("kind") == "human"):
+            and origin_kind(attachment) == "human"):
         return block_text(attachment.get("prompt"))
     return None
+
+
+def app_prompt_text(record):
+    """Prompt text of an embedding app's record: a tagged user record, or a queued prompt without an origin.
+
+    Queued notifications and messages from other agents carry an origin. A queued prompt has no user record of its own.
+    """
+    if claude_injected(record):
+        return None
+    if record.get("type") == "user" and app_tagged(record):
+        return claude_text(record) if not record.get("origin") or origin_kind(record) == "human" else None
+    attachment = record.get("attachment") or {}
+    if (record.get("type") == "attachment" and attachment.get("type") == "queued_command"
+            and attachment.get("commandMode") == "prompt" and not attachment.get("origin")
+            and not attachment.get("isMeta")):
+        return block_text(attachment.get("prompt"))
+    return None
+
+
+def app_tagged(record):
+    return record.get("promptSource") == "sdk" or record.get("turnOrigin") == "sdk"
+
+
+def origin_kind(item):
+    return (item.get("origin") or {}).get("kind")
+
+
+def claude_injected(record):
+    content = (record.get("message") or {}).get("content")
+    return bool(record.get("isSidechain") or record.get("isMeta") or record.get("isCompactSummary")
+                or record.get("toolUseResult") is not None
+                or isinstance(content, list) and content and content[0].get("type") == "tool_result")
+
+
+def claude_text(record):
+    return block_text((record.get("message") or {}).get("content"))
 
 
 def claude_times(records):
     return [parse_time(r["timestamp"]) for r in records if r.get("timestamp")]
 
 
-# Codex: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl, one session_meta per file.
-def read_codex(home, since):
+# Codex: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl, one session_meta per file, whose originator names the
+# client: codex* (any case) for Codex's own, anything else for an embedding app.
+def read_codex(home, since, answers):
     harvest = Harvest(home / ".codex" / "sessions")
     for path in recent(harvest.root.glob("*/*/*/*.jsonl"), since):
         records = list(jsonl(path))
@@ -215,11 +291,20 @@ def read_codex(home, since):
         if meta is None:
             harvest.unrecognized += 1
             continue
-        source = meta.get("source")
-        role = ("subagent" if isinstance(source, dict)
-                else "headless" if meta.get("originator") == "codex_exec" or source == "exec" else "interactive")
+        source, originator = meta.get("source"), meta.get("originator") or ""
+        app, provenance = None, "typed"
+        if isinstance(source, dict):
+            role = "subagent"
+        elif originator == "codex_exec" or source == "exec":
+            role = "headless"
+        elif originator.lower().startswith("codex"):
+            role = "interactive"
+        else:
+            app = originator or None
+            role = "headless" if answers.get(app) == "not-typed" else "interactive"
+            provenance = answers.get(app, "uncertain")
         times = [parse_time(r["timestamp"]) for r in records if r.get("timestamp")]
-        harvest.add_session("codex", meta.get("id", path.stem), meta.get("cwd"), path, role, times)
+        harvest.add_session("codex", meta.get("id", path.stem), meta.get("cwd"), path, role, times, app)
         if role != "interactive":
             continue
         for record in records:
@@ -232,7 +317,7 @@ def read_codex(home, since):
                 text = text.partition("## My request:\n")[2]
             if not text.startswith("<send_user_message_question_reply>"):
                 harvest.add_message("codex", meta.get("id", path.stem), meta.get("cwd"), path,
-                                    parse_time(record["timestamp"]), text)
+                                    parse_time(record["timestamp"]), text, provenance, app)
     return harvest
 
 
@@ -265,7 +350,7 @@ def read_cursor(home, since):
             continue
         harvest.add_session("cursor", path.stem, project, path, "interactive", [modified, *(t for t, _ in typed)])
         for time, text in typed:
-            harvest.add_message("cursor", path.stem, project, path, time, text)
+            harvest.add_message("cursor", path.stem, project, path, time, text, "uncertain")
     return harvest
 
 
@@ -307,12 +392,15 @@ def resolve_cursor_slug(slug):
 
 
 # Antigravity CLI: ~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl,
-# workspace in conversations/<id>.db.
+# workspace in conversations/<id>.db, prompts entered in the interactive CLI in history.jsonl.
 USER_REQUEST = re.compile(r"<USER_REQUEST>(.*?)</USER_REQUEST>", re.S)
 
 
 def read_antigravity(home, since):
     harvest = Harvest(home / ".gemini" / "antigravity-cli")
+    history = antigravity_history(harvest.root / "history.jsonl")
+    if history is None:
+        harvest.gap = f"{harvest.root / 'history.jsonl'} is missing or unreadable; every conversation is uncertain"
     transcripts = harvest.root.glob("brain/*/.system_generated/logs/transcript_full.jsonl")
     for path in recent(transcripts, since):
         conversation = path.parents[2].name
@@ -325,22 +413,48 @@ def read_antigravity(home, since):
         if not any("type" in r and "source" in r for r in records):
             harvest.unrecognized += 1
             continue
-        role = "interactive" if workspace else "headless"
+        prompts = [(r, antigravity_prompt(r)) for r in records
+                   if r.get("type") == "USER_INPUT" and r.get("source") == "USER_EXPLICIT"]
+        role, provenance = "interactive", "uncertain"
+        if history is not None:
+            ids, texts = history
+            if conversation in ids:
+                provenance = "typed"
+            elif not any(one_line(text) in texts for _, text in prompts):
+                role = "headless"
         times = [parse_time(r["created_at"]) for r in records if r.get("created_at")]
         harvest.add_session("antigravity", conversation, workspace, path, role, times)
         if role != "interactive":
             continue
-        for record in records:
-            if record.get("type") == "USER_INPUT" and record.get("source") == "USER_EXPLICIT":
-                content = record.get("content") or ""
-                request = USER_REQUEST.search(content)
-                harvest.add_message("antigravity", conversation, workspace, path, parse_time(record["created_at"]),
-                                    request.group(1) if request else content)
+        for record, text in prompts:
+            harvest.add_message("antigravity", conversation, workspace, path, parse_time(record["created_at"]),
+                                text, provenance)
     return harvest
 
 
+def antigravity_prompt(record):
+    content = record.get("content") or ""
+    request = USER_REQUEST.search(content)
+    return request.group(1) if request else content
+
+
+def antigravity_history(path):
+    """Conversation IDs and prompt texts of the interactive CLI; None when the file cannot tell."""
+    try:
+        entries = [r for r in jsonl(path) if isinstance(r.get("display"), str)]
+        if not entries and path.stat().st_size:
+            return None
+    except OSError:
+        return None
+    return {r.get("conversationId") for r in entries}, {one_line(r["display"]) for r in entries} - {""}
+
+
+def one_line(text):
+    return " ".join(text.split())
+
+
 def antigravity_workspace(db_path):
-    """Workspace path from trajectory_metadata_blob field 1.1; None for headless runs, which carry none."""
+    """Workspace path from trajectory_metadata_blob field 1.1, or None; headless runs can carry one too."""
     if not db_path.exists():
         raise ValueError(f"missing {db_path}")
     with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as db:
@@ -404,6 +518,10 @@ def write_slices(out, messages, sessions, count, since, until):
     return slices
 
 
+def session_key(item):
+    return item["harness"], item["session"]
+
+
 def matches_project(value, project):
     if project is None:
         return True
@@ -419,6 +537,13 @@ def count_projects(messages):
     for message in messages:
         counts[message["project"]] = counts.get(message["project"], 0) + 1
     return dict(sorted(counts.items(), key=lambda item: -item[1]))
+
+
+def count_apps(messages, sessions, answers):
+    return [{"app": app, "status": answers.get(app, "uncertain"),
+             "sessions": sum(s.get("app") == app for s in sessions),
+             "messages": sum(m.get("app") == app for m in messages)}
+            for app in sorted({s["app"] for s in sessions if "app" in s})]
 
 
 def recent(paths, since):
