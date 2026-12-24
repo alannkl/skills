@@ -1,9 +1,8 @@
 # Google Antigravity CLI (`agy`)
 
-## Model selection & routing
+## Model selection
 
-- Discover available model IDs and supported `--effort` levels (`low|medium|high|xhigh|max`) with `agy models`; never copy an ID from an example.
-- For any Claude model Antigravity supports (such as Opus or Sonnet), prefer `antigravity` first; fall back to `claude` if `agy` is unavailable, out of usage, or incompatible with the run's settings (such as `--no-web`). Run other Claude models on `claude`.
+- `agy models` lists IDs with an effort suffix, such as `-high`. Pass a listed ID, or the ID without its suffix plus `--effort` (`low|medium|high|xhigh|max`, as listed for that model); a mismatched pair is rejected.
 
 ## Environment & lean mode
 

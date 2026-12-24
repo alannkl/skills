@@ -45,20 +45,20 @@ In user-facing progress, reply headings, relayed advice and final ledgers, name 
 
 ## Default roster
 
-An unspecified panel roster takes the first two models from the default pool; `references/consult-mode.md` draws consultants from it, excluding the host's model. Default pool, in priority order:
+An unspecified panel roster takes the first two models from the default pool; `references/consult-mode.md` draws consultants from it, excluding the host's family. Default pool, in priority order:
 
 | Model | Harness | Effort |
 | --- | --- | --- |
-| Claude Fable 5.2 | Claude Code | `high` |
-| GPT-6.3 Astra | Codex | `high` |
-| Gemini 4 Neon | Antigravity | `high` |
-| Claude Opus 5.6 | Antigravity (fallback Claude Code) | `high` |
+| Claude Fable | Claude Code | `high` |
+| GPT Astra | Codex | `high` |
+| Gemini Neon | Antigravity | `high` |
+| Claude Opus | Claude Code | `high` |
 
-Cursor is bundled for explicit requests, defaulting to Grok 4.7 (`high`, set through the model ID).
+Cursor is bundled for explicit requests, defaulting to Grok (`high`, set through the model ID).
 
-1. Preserve explicit user choices and apply task-specific model restrictions only within their stated scope. When a harness is named without a model or effort, fill missing fields from its first pool entry, or Grok 4.7 for Cursor.
-2. Resolve exact model identifiers for the installed harness and current account from current model listings or account availability evidence, consulting current official vendor guidance when identifiers or capability are unclear. For any Claude model Antigravity supports (such as Opus or Sonnet), prefer Antigravity first and fall back to Claude Code when Antigravity is unavailable, out of usage, or incompatible with the run's settings (such as web disabled). If an Antigravity Claude turn fails at runtime with `error_kind: "quota_exhausted"` and `had_activity: false`, fall back to a fresh Claude Code session within existing authorization (or confirm/reset if outside the approved roster); if `had_activity` is `true`, reconcile state before replaying. Run other Claude models on Claude Code. Never select a GPT or Claude model on Cursor, even as a fallback; those run on Codex, Antigravity, or Claude Code. If a preferred model is unavailable on its eligible harness(es), choose that harness's most capable available model for general reasoning and coding, ranked by current model descriptions rather than names or speed/cost defaults; apply the same rule to other requested harnesses. Report fallbacks and reasons, or unresolved availability or ranking, before launch; never invent an identifier.
-3. Set `high` explicitly where supported. If effort control exists but lacks `high`, disclose the supported choices and resolve effort before launch. Report harnesses without effort control.
+1. Preserve explicit user choices and apply task-specific model restrictions only within their stated scope. When a harness is named without a model or effort, fill missing fields from its first pool entry, or Grok for Cursor.
+2. Resolve each family to a model by the family rule in step 2 of `spawn-agent`'s `SKILL.md`. Claude models run on Claude Code; Antigravity runs one only when the user asks. Never select a GPT or Claude model on Cursor, even as a fallback. If a family is unavailable on its harness, choose that harness's most capable available model for general reasoning and coding, ranked by current model descriptions rather than names or speed/cost defaults, consulting current vendor guidance when they are unclear; apply the same fallback to other requested harnesses. Report fallbacks and reasons, or unresolved availability or ranking, before launch.
+3. Set `high` explicitly where supported; the family rule covers a missing level. Report harnesses without effort control.
 
 ## Deliver the current answer
 

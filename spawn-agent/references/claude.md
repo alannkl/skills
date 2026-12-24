@@ -1,5 +1,9 @@
 # Claude Code (`claude`)
 
+## Model selection
+
+- `--model` takes `fable`, `opus` or `sonnet` as an alias for that family's newest version; there is no listing command. `--effort` takes `low|medium|high|xhigh|max`.
+
 ## Environment & lean mode
 
 - Reuses the existing interactive login and discovers hooks, skills, plugins, MCP servers, auto memory, and `CLAUDE.md` from `--cwd` and `~/.claude`. Never add `--bare` or set `ANTHROPIC_API_KEY` / `apiKeyHelper` to make a run work; that skips OAuth and switches billing.
