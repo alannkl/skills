@@ -289,6 +289,9 @@ def finalize_result(adapter, output, stderr, code, expected_session, *, schema_r
         try:
             validate_schema(result.structured_output, schema)
         except ValueError as exc:
+            if result.outcome == 'blocked' and not result.text.strip():
+                # The reply exists nowhere else, and a blocked one is evidence even when incomplete.
+                result.text = json.dumps(result.structured_output, ensure_ascii=False)
             result.structured_output = None
             if result.outcome == 'completed':
                 result.outcome = 'failed'

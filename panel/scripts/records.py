@@ -22,7 +22,7 @@ def pin_model(record, confirmed):
         return
     if confirmed != record['settings']['model']:
         tag = alias[1] or ''
-        record['pinned_model'] = confirmed if confirmed.endswith(tag) else confirmed + tag
+        record['pinned_model'] = confirmed if confirmed.lower().endswith(tag.lower()) else confirmed + tag
 
 
 def launch_settings(record):

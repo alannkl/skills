@@ -145,7 +145,7 @@ class CodexAdapter(HarnessAdapter):
                 item = event.get('item') if isinstance(event.get('item'), dict) else {}
                 error = event.get('error') if isinstance(event.get('error'), dict) else {}
                 item_error = item.get('error') if isinstance(item.get('error'), dict) else {}
-                if kind in ('item.completed', 'item.updated', 'turn.completed'):
+                if kind in ('item.started', 'item.completed', 'item.updated', 'turn.completed'):
                     result.had_activity = True
                 err_code = error.get('code') or item_error.get('code')
                 denied = err_code in ('permission_denied', 'approval_denied', 'sandbox_denied')

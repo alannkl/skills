@@ -46,9 +46,11 @@ class Consultations:
 
     def steer(self, name, **controls):
         """Controls for this consultant's next turns, replacing earlier ones. All optional:
-        text, decision, objections: the reply; denied: one denied tool call; warn: a stderr line; fail: exit 1;
-        missing: a resumed session is gone; resolves: requested Claude model to confirmed ID; wait_for: files to await."""
-        (self.root / name).mkdir(exist_ok=True)
+        text, decision, objections, version: the reply; raw: its text form; native: its structured output field;
+        denied: one denied tool call; warn: a stderr line; fail: exit 1 without output; exit: status after a full stream;
+        stall: hang after that many events; missing: a resumed session is gone; wait_for: files to await;
+        resolves: requested Claude model to confirmed ID."""
+        (self.root / name).mkdir(parents=True, exist_ok=True)
         (self.root / name / 'started').unlink(missing_ok=True)  # the fixture touches it as each turn starts
         (self.root / name / 'fixture.json').write_text(json.dumps(controls))
 

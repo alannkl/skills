@@ -5,7 +5,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'panel' / 'scripts'))
-from consult_fixture import HARNESSES, consultations
+from consult_fixture import HARNESSES, consultations, until
 from records import pin_model
 
 
@@ -33,12 +33,14 @@ class ConsultRecords(unittest.TestCase):
             self.assertIn('REOPENED REPLY', Path(reopened['reply']).read_text())
 
     def test_failed_turn_has_no_reply_file(self):
-        """Given a harness that exits without a reply, when asked, then the turn fails with its error and no reply path."""
+        """Given a harness that exits without a reply, when asked, then the turn fails with no reply path, stdout points to the log and the log holds the harness's own error."""
         with consultations() as c:
             c.open('a')
             failed = c.ask('a', fail=True, expect=2)
             self.assertEqual((failed['ok'], failed['status'], failed['reply']), (False, 'failed', None))
-            self.assertIn('harness crashed', failed['error'])
+            self.assertNotIn('harness crashed', c.stdout)
+            self.assertIn('log.jsonl', failed['error'])
+            self.assertIn('harness crashed', c.log('a')[-1]['error'])
             self.assertEqual(failed['error_kind'], 'harness_error')
             self.assertFalse((c.root / 'a' / 'turns' / 't2' / 'reply.md').exists())
 
@@ -94,6 +96,8 @@ class ConsultRecords(unittest.TestCase):
                 ('claude', 'opus', 'claude-opus-5-6', 'claude-opus-5-6'),
                 ('claude', 'opus[1m]', 'claude-opus-5-6[1m]', 'claude-opus-5-6[1m]'),
                 ('claude', 'opus[1m]', 'claude-opus-5-6', 'claude-opus-5-6[1m]'),
+                ('claude', 'opus[1M]', 'claude-opus-5-6[1m]', 'claude-opus-5-6[1m]'),
+                ('claude', 'Opus[1m]', 'claude-opus-5-6[1M]', 'claude-opus-5-6[1M]'),
                 ('claude', 'opus', None, None),
                 ('claude', 'claude-opus-5-5', 'claude-opus-5-6', None),
                 ('claude', 'us.anthropic.claude-opus-5-5-v1:0', 'claude-opus-5-6', None),
@@ -129,6 +133,114 @@ class ConsultRecords(unittest.TestCase):
             self.assertEqual(c.manifest('a')['pinned_model'], 'claude-opus-5-6')
             c.ask('a', missing=True)
             self.assertIn('OLD REPLY', c.prompt('a', '3/fresh'))
+
+    def test_failed_turn_never_prints_what_the_consultant_said(self):
+        """Given a turn whose diagnostic repeats the reply, by a full reply before a nonzero exit or a decision outside the schema, when it fails, then stdout holds only the status, error kind and a pointer to the log, which keeps the diagnostic; the sign-off check prints none of it either."""
+        with consultations() as c:
+            c.open('a')
+            plan = c.file('plan.md', 'PLAN')
+            for flags, controls in (((), {'text': 'MARKER', 'exit': 1}),
+                                    (('--sign-off', plan), {'text': 'MARKER', 'exit': 1}),
+                                    (('--sign-off', plan), {'decision': 'approve, but MARKER'})):
+                with self.subTest(**controls, flags=flags):
+                    failed = c.ask('a', 'Q', *flags, expect=2, **controls)
+                    self.assertNotIn('MARKER', c.stdout)
+                    self.assertEqual(failed['status'], 'failed')
+                    self.assertTrue(failed['error_kind'])
+                    self.assertIn('log.jsonl', failed['error'])
+                    self.assertIn('MARKER', c.log('a')[-1]['error'])
+                    if flags:
+                        reason = c.run('check-sign-off', plan, c.root / 'a', expect=1)['consultants'][0]['reason']
+                        self.assertIn('no valid decision', reason)
+                        self.assertNotIn('MARKER', c.stdout)
+
+    def test_unsaved_result_is_uncertain_never_not_run(self):
+        """Given a consultant that answered, when its result cannot be saved, by open, ask or round, then the turn is reported indeterminate with its attempt and what to reconcile, the others stand, and nothing more is sent until the records are reconciled."""
+        def break_log(name):
+            until((c.root / name / 'started').exists)
+            log = c.root / name / 'log.jsonl'
+            if log.exists():
+                log.rename(log.with_suffix('.saved'))
+            log.mkdir()
+            (c.root / 'release').touch()
+
+        for command in ('open', 'ask', 'round'):
+            with consultations() as c, self.subTest(command=command):
+                question = c.file('q.md', 'Q')
+                waiting = {'text': 'MARKER', 'wait_for': [str(c.root / 'release')]}
+                if command == 'open':
+                    c.steer('a', **waiting)
+                    process = c.start('open', c.root / 'a', '--harness', 'claude', '--model', 'fixture', '--brief', question)
+                else:
+                    c.open('a')
+                    c.open('b')
+                    c.steer('a', **waiting)
+                    others = [c.root / 'b'] if command == 'round' else []
+                    process = c.start(command, c.root / 'a', *others, '--question', question)
+                break_log('a')
+                result = c.finish(process, expect=2)
+                self.assertNotIn('MARKER', c.stdout)
+                if command == 'round':
+                    self.assertTrue(result['consultants'][1]['ok'])
+                    result = result['consultants'][0]
+                turn = 1 if command == 'open' else 2
+                self.assertEqual((result['ok'], result['status'], result['turn'], result['indeterminate'], result['had_activity']),
+                                 (False, 'indeterminate', turn, True, True))
+                self.assertEqual(result['attempt'], str(c.root / 'a' / 'turns' / f't{turn}'))
+                self.assertIn('MARKER', (Path(result['attempt']) / 'terminal.json').read_text())
+                for named in ('log.jsonl', 'consult.json', 'attempt'):
+                    self.assertIn(named, result['error'])
+                self.assertEqual(c.manifest('a')['pending_turn'], turn)
+                refused = c.run('ask', c.root / 'a', '--question', question, expect=2)
+                self.assertEqual(refused['status'], 'not_run')
+                self.assertIn('reconcile', refused['error'])
+
+    def test_an_approval_that_was_not_fully_saved_does_not_count(self):
+        """Given an approval logged before the manifest could not be saved, when checked, then the turn is unfinished."""
+        with consultations() as c:
+            c.open('a')
+            plan, question = c.file('plan.md', 'PLAN'), c.file('q.md', 'Q')
+            c.steer('a', wait_for=[str(c.root / 'release')])
+            process = c.start('ask', c.root / 'a', '--question', question, '--sign-off', plan)
+            until((c.root / 'a' / 'started').exists)
+            (c.root / 'a' / 'consult.json.tmp').mkdir()
+            (c.root / 'release').touch()
+            self.assertEqual(c.finish(process, expect=2)['status'], 'indeterminate')
+            entry = c.run('check-sign-off', plan, c.root / 'a', expect=1)['consultants'][0]
+            self.assertIn('unfinished', entry['reason'])
+
+    def test_failure_before_sending_leaves_nothing_to_reconcile(self):
+        """Given records that cannot be written, when asked, then nothing is sent, the turn is not_run with the cause, and the same question works once they can."""
+        with consultations() as c:
+            c.open('a')
+            blocker = c.root / 'a' / 'consult.json.tmp'
+            blocker.mkdir()
+            failed = c.ask('a', expect=2)
+            self.assertEqual((failed['status'], failed['turn']), ('not_run', None))
+            self.assertIn('consult.json', failed['error'])
+            self.assertFalse((c.root / 'a' / 'started').exists())
+            blocker.rmdir()
+            self.assertEqual(c.ask('a')['turn'], 2)
+
+    def test_timed_out_turn_reports_what_the_adapter_established(self):
+        """Given a Claude consultant that hangs after its opening event, after a tool call or before any output, when the turn times out, then it stays timed_out and reports the activity the stream shows, true without a stream, with the notices and the confirmed model."""
+        with consultations() as c:
+            hangs = {'opened': ({'stall': 1}, False), 'worked': ({'stall': 3}, True),
+                     'silent': ({'wait_for': [str(c.root / 'never')]}, True)}
+            for name in hangs:
+                c.steer(name, resolves={'opus': 'claude-opus-5-6'}, warn='permission denied for one tool', **hangs[name][0])
+            brief = c.file('brief.md', 'B')
+            running = {name: c.start('open', c.root / name, '--harness', 'claude', '--model', 'opus',
+                                     '--brief', brief, '--timeout', '3') for name in hangs}
+            for name, process in running.items():
+                with self.subTest(name=name):
+                    result = c.finish(process, expect=2)
+                    self.assertEqual((result['status'], result['error_kind'], result['had_activity']),
+                                     ('timed_out', 'timed_out', hangs[name][1]))
+                    self.assertIn('timed out', result['error'])
+                    if name != 'silent':
+                        self.assertEqual(result['permission_notices'], ['permission denied for one tool'])
+                        self.assertEqual(c.manifest(name)['pinned_model'], 'claude-opus-5-6')
 
 
 if __name__ == '__main__':

@@ -252,6 +252,18 @@ def parse_attempt_dir(args):
     return 0 if result.outcome == 'completed' else 1
 
 
+def _cut_stream(output):
+    """The readable events of a stream cut off mid-run, and whether their absence or damage hides what the run did."""
+    readable, hidden = [], not output.strip()
+    for line in output.splitlines():
+        try:
+            json.loads(line)
+            readable.append(line)
+        except ValueError:
+            hidden = hidden or bool(line.strip())
+    return '\n'.join(readable), hidden
+
+
 def _group_is_dead(pgid):
     try:
         os.killpg(pgid, 0)
@@ -454,10 +466,12 @@ def execute_run(args, adapter, settings):
             stderr = (attempt / 'stderr').read_text(encoding='utf-8', errors='replace')
 
             if timed_out or cancelled_by_signal['sig'] is not None:
+                events, hidden = _cut_stream(output)
                 partial = finalize_result(
-                    adapter, output, stderr, code if code is not None else -1,
+                    adapter, events, stderr, code if code is not None else -1,
                     expected_session, schema_required=schema_required, schema=schema,
                 )
+                partial.had_activity = partial.had_activity or hidden
                 parsed_result = partial
                 if confirmed_inactive is False:
                     outcome = 'indeterminate'

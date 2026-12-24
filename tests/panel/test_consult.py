@@ -56,7 +56,7 @@ def consultation(harness='claude', web_args=()):
                           '                    return Terminal("other", block={"text":"wrong session"}, exit_status=0, outcome="completed")\n'
                           '                if mode == "no-text":\n'
                           '                    return Terminal(session, block={"reply":"no text"}, exit_status=0, outcome="completed")\n'
-                          '                return Terminal(session, exit_status=1, outcome=mode, error=mode)\n'
+                          '                return Terminal(session, exit_status=1, outcome=mode, error="RAW " + mode)\n'
                           '            return Handle(completion=asyncio.create_task(reply()))\n'
                           '        return super().resume(session, prompt, dict(settings, executable=' + repr(EXECUTABLE) + '))\n'
                           'def create_adapter():\n    return Fixture()\n')
@@ -72,7 +72,7 @@ class ConsultBehavior(unittest.TestCase):
         with consultation() as (root, base):
             (root / 'c' / 'mode').write_text('no-text')
             failed = run(*base, 'ask', str(root / 'c'), '--question', str(root / 'question.md'), expect=2)
-            self.assertIn('text field', failed['error'])
+            self.assertIn('text field', json.loads((root / 'c' / 'log.jsonl').read_text().splitlines()[-1])['error'])
             self.assertNotIn('pending_turn', json.loads((root / 'c' / 'consult.json').read_text()))
             (root / 'c' / 'mode').unlink()
             self.assertTrue(run(*base, 'ask', str(root / 'c'), '--question', str(root / 'question.md'))['ok'])
@@ -187,6 +187,8 @@ class ConsultBehavior(unittest.TestCase):
             self.assertTrue(result['ok'])
             replacement = result['replacement']
             self.assertEqual(replacement['previous_session'], original['session_id'])
+            self.assertNotIn('RAW', json.dumps(result))
+            self.assertIn('RAW', json.loads((c / 'log.jsonl').read_text().splitlines()[-1])['replacement']['reason'])
             self.assertNotEqual(replacement['new_session'], original['session_id'])
             manifest = json.loads((c / 'consult.json').read_text())
             self.assertEqual(manifest['session_id'], replacement['new_session'])
@@ -310,6 +312,7 @@ class ConsultBehavior(unittest.TestCase):
             failed = run('--adapter', f'slow={plugin}', 'open', str(root / 'c'), '--harness', 'slow', '--model', 'm',
                          '--brief', str(root / 'brief.md'), '--timeout', '0.3', expect=2)
             self.assertIn('timed out', failed['error'])
+            self.assertTrue(failed['had_activity'], 'an adapter that cannot tell counts as activity')
             manifest = json.loads((root / 'c' / 'consult.json').read_text())
             self.assertEqual((manifest['status'], manifest['turns'], manifest['session_id']), ('open', 1, None))
 

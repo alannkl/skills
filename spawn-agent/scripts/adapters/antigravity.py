@@ -174,7 +174,7 @@ class AntigravityAdapter(HarnessAdapter):
             data = results[-1].get('result') if results and isinstance(results[-1].get('result'), dict) else None
             if data and isinstance(data.get('response'), str):
                 result.text = data['response']
-            elif results or denials:
+            if not result.text.strip() and (results or denials):
                 deltas = []
                 for e in events:
                     update = e.get('step_update') if e.get('event') == 'step_update' else None

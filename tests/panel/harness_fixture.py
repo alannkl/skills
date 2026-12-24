@@ -93,9 +93,23 @@ if 'PANEL_INPUT\n' in raw:
                      decision='approve', reasons=['All criteria addressed'], assumptions=[], blocking_objections=[])
 else:
     block = {'text': steer.get('text', raw)}
-    if 'decision' in json.loads(schema).get('properties', {}):
+    properties = json.loads(schema).get('properties', {})
+    if 'decision' in properties:
         # Only a harness that was handed the sign-off schema answers with a decision.
         block.update(decision=steer.get('decision', 'approve'), blocking_objections=steer.get('objections', []))
+    if 'version' in properties:
+        block.update(version=steer.get('version', properties['version']['enum'][0]))
+raw_reply = steer.get('raw', json.dumps(block))
+
+
+def emit(*events):
+    for number, event in enumerate(events):
+        if number == steer.get('stall'):
+            sys.stdout.flush()
+            time.sleep(60)
+        print(json.dumps(event))
+    sys.stdout.flush()
+    sys.exit(steer.get('exit', 0))
 
 if raw == 'WAIT_WITH_CHILD':
     child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)'])
@@ -109,55 +123,52 @@ if raw == 'WAIT_WITH_CHILD':
 
 if 'exec' in args:
     session = args[-2] if 'resume' in args else str(uuid.uuid4())
-    for event in ({'type': 'thread.started', 'thread_id': session},
-                  {'type': 'item.completed', 'item': {'type': 'reasoning', 'text': 'Weighing the brief'}},
-                  {'type': 'item.completed', 'item': {'type': 'command_execution', 'command': 'ls',
-                                                      'status': 'declined' if steer.get('denied') else 'completed'}},
-                  {'type': 'item.completed', 'item': {'type': 'agent_message', 'text': json.dumps(block)}},
-                  {'type': 'turn.completed', 'usage': {'input_tokens': 10, 'output_tokens': 3}}):
-        print(json.dumps(event))
+    emit({'type': 'thread.started', 'thread_id': session},
+         {'type': 'item.completed', 'item': {'type': 'reasoning', 'text': 'Weighing the brief'}},
+         {'type': 'item.completed', 'item': {'type': 'command_execution', 'command': 'ls',
+                                             'status': 'declined' if steer.get('denied') else 'completed'}},
+         {'type': 'item.completed', 'item': {'type': 'agent_message', 'text': raw_reply}},
+         {'type': 'turn.completed', 'usage': {'input_tokens': 10, 'output_tokens': 3}})
 elif '--input-format' in args:
     session = args[args.index('--conversation') + 1] if '--conversation' in args else str(uuid.uuid4())
-    encoded_block = json.dumps(block)
-    half = max(1, len(encoded_block) // 2)
-    for event in ({'event': 'init', 'conversation_id': session, 'init': {'cwd': os.getcwd(), 'permission_mode': 'request-review'}},
-                  {'event': 'step_update', 'step_update': {'conversation_id': session, 'step_index': 0, 'state': 'DONE', 'step_type': 'user_input'}},
-                  {'event': 'step_update', 'step_update': dict(
-                      {'conversation_id': session, 'step_index': 1, 'step_type': 'tool', 'tool_name': 'read_file', 'state': 'DONE'},
-                      **({'state': 'ERROR', 'tool_info': {'error': {'message': 'Permission denied'}}} if steer.get('denied') else {}))},
-                  {'event': 'step_update', 'step_update': {'conversation_id': session, 'step_index': 2, 'state': 'ACTIVE', 'step_type': 'agent_response', 'text_delta': encoded_block[:half]}},
-                  {'event': 'step_update', 'step_update': {'conversation_id': session, 'step_index': 2, 'state': 'DONE', 'step_type': 'agent_response', 'text_delta': encoded_block[half:] + '\n'}},
-                  {'event': 'result', 'result': {'conversation_id': session, 'status': 'SUCCESS', 'response': encoded_block + '\n',
-                                                 'structured_output': block, 'num_turns': 1, 'usage': {'input_tokens': 10, 'output_tokens': 3}}}):
-        print(json.dumps(event))
+    half = max(1, len(raw_reply) // 2)
+    emit({'event': 'init', 'conversation_id': session, 'init': {'cwd': os.getcwd(), 'permission_mode': 'request-review'}},
+         {'event': 'step_update', 'step_update': {'conversation_id': session, 'step_index': 0, 'state': 'DONE', 'step_type': 'user_input'}},
+         {'event': 'step_update', 'step_update': dict(
+             {'conversation_id': session, 'step_index': 1, 'step_type': 'tool', 'tool_name': 'read_file', 'state': 'DONE'},
+             **({'state': 'ERROR', 'tool_info': {'error': {'message': 'Permission denied'}}} if steer.get('denied') else {}))},
+         {'event': 'step_update', 'step_update': {'conversation_id': session, 'step_index': 2, 'state': 'ACTIVE', 'step_type': 'agent_response', 'text_delta': raw_reply[:half]}},
+         {'event': 'step_update', 'step_update': {'conversation_id': session, 'step_index': 2, 'state': 'DONE', 'step_type': 'agent_response', 'text_delta': raw_reply[half:] + '\n'}},
+         {'event': 'result', 'result': {'conversation_id': session, 'status': 'SUCCESS', 'response': raw_reply + '\n',
+                                        'structured_output': steer.get('native', block), 'num_turns': 1,
+                                        'usage': {'input_tokens': 10, 'output_tokens': 3}}})
 elif '--trust' in args:
     session = args[args.index('--resume') + 1] if '--resume' in args else str(uuid.uuid4())
     message = lambda text: {'type': 'assistant', 'session_id': session, 'message': {'role': 'assistant', 'content': [{'type': 'text', 'text': text}]}}
     # Reasoning arrives as deltas; the result event joins every assistant message, narration included.
-    for event in ({'type': 'system', 'subtype': 'init', 'session_id': session},
-                  {'type': 'thinking', 'subtype': 'delta', 'text': 'Weighing ', 'session_id': session},
-                  {'type': 'thinking', 'subtype': 'delta', 'text': 'the brief', 'session_id': session},
-                  {'type': 'thinking', 'subtype': 'completed', 'session_id': session},
-                  message('I will read the evidence.'),
-                  {'type': 'tool_call', 'subtype': 'started', 'session_id': session, 'tool_call': {'readToolCall': {'args': {'path': 'evidence.txt'}}}},
-                  {'type': 'tool_call', 'subtype': 'completed', 'session_id': session, 'tool_call': {'readToolCall': {
-                      'args': {'path': 'evidence.txt'},
-                      'result': {'permissionDenied': {'path': 'evidence.txt'}} if steer.get('denied') else {'success': {'content': 'evidence'}}}}},
-                  message(json.dumps(block)),
-                  {'type': 'result', 'subtype': 'success', 'is_error': False, 'result': 'I will read the evidence.' + json.dumps(block),
-                   'session_id': session, 'usage': {'inputTokens': 10}}):
-        print(json.dumps(event))
+    emit({'type': 'system', 'subtype': 'init', 'session_id': session},
+         {'type': 'thinking', 'subtype': 'delta', 'text': 'Weighing ', 'session_id': session},
+         {'type': 'thinking', 'subtype': 'delta', 'text': 'the brief', 'session_id': session},
+         {'type': 'thinking', 'subtype': 'completed', 'session_id': session},
+         message('I will read the evidence.'),
+         {'type': 'tool_call', 'subtype': 'started', 'session_id': session, 'tool_call': {'readToolCall': {'args': {'path': 'evidence.txt'}}}},
+         {'type': 'tool_call', 'subtype': 'completed', 'session_id': session, 'tool_call': {'readToolCall': {
+             'args': {'path': 'evidence.txt'},
+             'result': {'permissionDenied': {'path': 'evidence.txt'}} if steer.get('denied') else {'success': {'content': 'evidence'}}}}},
+         message(raw_reply),
+         {'type': 'result', 'subtype': 'success', 'is_error': False, 'result': 'I will read the evidence.' + raw_reply,
+          'session_id': session, 'usage': {'inputTokens': 10}})
 else:
     flag = '--resume' if '--resume' in args else '--session-id'
     session = args[args.index(flag) + 1]
     requested = args[args.index('--model') + 1]
     message = lambda *content: {'type': 'assistant', 'session_id': session, 'message': {'role': 'assistant', 'content': list(content)}}
-    for event in ({'type': 'system', 'subtype': 'init', 'session_id': session,
-                   'model': steer.get('resolves', {}).get(requested, requested)},
-                  message({'type': 'thinking', 'thinking': 'Weighing the brief'}),
-                  message({'type': 'tool_use', 'name': 'Read', 'input': {'file_path': 'evidence.txt'}}),
-                  message({'type': 'text', 'text': json.dumps(block)}),
-                  {'type': 'result', 'subtype': 'success', 'session_id': session,
-                   'is_error': False, 'result': json.dumps(block), 'usage': {'input_tokens': 10}, 'total_cost_usd': 0,
-                   'permission_denials': [{'tool_name': 'Read'}] if steer.get('denied') else []}):
-        print(json.dumps(event))
+    emit({'type': 'system', 'subtype': 'init', 'session_id': session,
+          'model': steer.get('resolves', {}).get(requested, requested)},
+         message({'type': 'thinking', 'thinking': 'Weighing the brief'}),
+         message({'type': 'tool_use', 'name': 'Read', 'input': {'file_path': 'evidence.txt'}}),
+         message({'type': 'text', 'text': raw_reply}),
+         {'type': 'result', 'subtype': 'success', 'session_id': session,
+          'is_error': False, 'result': raw_reply, 'usage': {'input_tokens': 10}, 'total_cost_usd': 0,
+          'permission_denials': [{'tool_name': 'Read'}] if steer.get('denied') else [],
+          **({'structured_output': steer['native']} if 'native' in steer else {})})

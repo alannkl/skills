@@ -69,8 +69,9 @@ class RoundBehavior(unittest.TestCase):
             c.finish(process)
             self.assertEqual([n for n in names if entries[n]['ok']], ['working'])
             for name, error in (('missing', 'No consultation'), ('closed', 'closed'), ('busy', 'active writer'),
-                                ('failing', 'harness crashed')):
+                                ('failing', 'log.jsonl')):
                 self.assertIn(error, entries[name]['error'])
+            self.assertIn('harness crashed', c.log('failing')[-1]['error'])
             self.assertFalse((c.root / 'missing').exists())
             self.assertEqual(c.manifest('closed')['turns'], 1)
 

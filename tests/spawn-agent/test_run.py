@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -971,6 +972,61 @@ class SpawnAgentProtocol(unittest.TestCase):
                 self.assertEqual((result.outcome, result.error_kind), ('blocked', 'permission_denied'))
                 self.assertEqual(result.text, '{"text":"ok"}')
                 self.assertIsNone(result.structured_output)
+
+    def test_blocked_reply_only_in_structured_output_survives_a_schema_failure(self):
+        """Given a blocked turn whose only reply is a structured one that breaks the schema, when finalized, then its content is the text and structured_output is null; a text the harness did give is left alone."""
+        schema = {'type': 'object', 'required': ['text', 'approved']}
+        native = {'text': 'partial objections \u2014 two'}
+        for harness in ('claude', 'antigravity'):
+            for text in ('', ' \n', 'narration'):
+                with self.subTest(harness=harness, text=text):
+                    result = finalize_result(get_adapter(harness), self.blocked_stream(harness, text, native), '', 0, None, schema=schema)
+                    self.assertEqual((result.outcome, result.error_kind), ('blocked', 'permission_denied'))
+                    self.assertIsNone(result.structured_output)
+                    if text.strip():
+                        self.assertEqual(result.text, text)
+                    else:
+                        self.assertEqual(json.loads(result.text), native)
+
+    def test_antigravity_empty_response_does_not_hide_streamed_text(self):
+        """Given streamed reply text and a result event whose response is empty, when parsed, blocked or completed, then the text is the streamed one; a nonempty response still wins."""
+        for reply, response, expected in (('partial answer', '', 'partial answer'), ('partial answer', ' \n', 'partial answer'),
+                                          ('draft', 'final', 'final'), ('', '', '')):
+            events = [json.loads(line) for line in self.blocked_stream('antigravity', reply).splitlines()]
+            events[-1]['result']['response'] = response
+            for outcome, stream in (('blocked', events), ('completed', [events[0], *events[2:]])):
+                with self.subTest(reply=reply, response=response, outcome=outcome):
+                    _, report, _ = self.parse_via_cli('antigravity', '\n'.join(map(json.dumps, stream)))
+                    self.assertEqual((report['outcome'], report['text']), (outcome, expected))
+
+    def test_timed_out_run_reports_activity_from_a_cut_stream(self):
+        """Given a stream cut off by the timeout, when it shows work begun, holds a half-written event or holds nothing, then had_activity is true; when it shows only the session opening, it is false."""
+        opened = {'claude': {'type': 'system', 'subtype': 'init', 'session_id': 's1', 'model': 'claude-opus-5-6'},
+                  'codex': {'type': 'thread.started', 'thread_id': 's1'}}
+        begun = {'claude': {'type': 'assistant', 'message': {'content': []}},
+                 'codex': {'type': 'item.started', 'item': {'type': 'command_execution', 'command': 'make', 'status': 'in_progress'}}}
+        cases = []
+        for harness in opened:
+            first, second = json.dumps(opened[harness]) + '\n', json.dumps(begun[harness]) + '\n'
+            cases += [(harness, first, False), (harness, first + second, True), (harness, first + second[:20], True),
+                      (harness, first + second + second[:20], True), (harness, '', True)]
+
+        def timed_out(numbered):
+            number, (harness, stream, _) = numbered
+            hang = self.tmp / f'hang-{number}.py'
+            hang.write_text('#!/usr/bin/env python3\nimport sys, time\n'
+                            'if sys.argv[1:4] == ["mcp", "list", "--json"]:\n    print("[]"); sys.exit(0)\n'
+                            f'sys.stdout.write({stream!r}); sys.stdout.flush()\ntime.sleep(30)\n')
+            hang.chmod(0o755)
+            return self.run_cli('--harness', harness, '--model', 'fixture', '--executable', str(hang),
+                                '--cwd', str(self.tmp), '--timeout', '3', '--prompt', 'go')[1]
+
+        with ThreadPoolExecutor(len(cases)) as pool:
+            for (harness, stream, expected), report in zip(cases, pool.map(timed_out, enumerate(cases))):
+                with self.subTest(harness=harness, stream=stream):
+                    self.assertEqual((report['outcome'], report['had_activity']), ('timed_out', expected), report)
+                    if harness == 'claude' and stream:
+                        self.assertEqual(report['model'], 'claude-opus-5-6')
 
 
 if __name__ == '__main__':
