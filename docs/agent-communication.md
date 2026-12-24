@@ -127,7 +127,7 @@ The user is the accountable owner of the result (Over time #2), so every report 
 
 - code-review opens with a one-line tally of findings by severity and the principal consequence (the outcome), plus any requirement decision or whole-review limitation, then the findings; finding-specific uncertainty stays beside its finding. Per-finding order stays Problem, Evidence, Why it matters, Fix: a finding is a contestable claim, so evidence comes before impact, and the title carries the observable consequence.
 - explain-code's change scope leads with what observably changed and why it matters, then the mechanism. The rest of the explainer keeps #3's order (background, intuition, one example, details) because its reader needs comprehension; it already opens by confirming or correcting the user's embedded belief, states the resolved scope first, covers what to watch after merge, and doubles as a PR description.
-- Already following the order: review-triage (tally first, recommendation on every fork), brainstorm and grill-to-plan (outcome first, decisions likely to change first), review-panel (verdict first).
+- Already following the order: review-triage (tally first, recommendation on every fork), brainstorm and grill-to-plan (outcome first, decisions likely to change first), review-panel (findings resolved and still open first).
 
 ## Source map
 

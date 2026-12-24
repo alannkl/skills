@@ -41,7 +41,7 @@ Requires Git, Node.js, and an authenticated `gh` CLI. Supports `github.com`. Tes
 
 6. Present the report described in step 9, including proposed comments for deferred or rejected findings or a proposed closing comment, before offering a next action. Escalated decisions require the user's input.
    - When step 5 was skipped by the PR screen, or triage escalates a finding whose requirement decision is dropping the whole change, recommend closing regardless of authorship; never make that finding a fix batch. Offer to close, post the closing comment, or both, and—when step 5 was skipped—to run the full review from step 5; wait for the choice unless already authorized. To close or comment, follow the Closing the PR section, then continue at step 9. If the user chooses the full review, resume at step 5; if they decline closing after a completed review and want to proceed with the PR, use the ownership offers below.
-   - Otherwise, when the viewer owns the PR and changes are proposed, offer the fix batch and wait for approval unless already authorized.
+   - Otherwise, when the viewer owns the PR and changes are proposed, offer the fix batch and, separately, each recording edit, and wait for approval unless already authorized.
    - Otherwise, when another author owns the PR and unresolved actionable findings remain, offer to submit a Request changes review or to fix in the review worktree, and wait for the user's choice unless already authorized. To request changes, follow the Submitting a review section, then continue at step 9; to fix, continue at step 7 with the approved batch.
    - When no changes are proposed or the user declines further action, continue at step 9.
 
