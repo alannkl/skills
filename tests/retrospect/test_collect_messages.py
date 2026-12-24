@@ -42,6 +42,9 @@ def queued(text, app="paper-desk", mode="prompt", session="s1", record=None, **f
             "attachment": {"type": "queued_command", "commandMode": mode, "prompt": text, **fields}, **(record or {})}
 
 
+INVOKE = "<command-message>retrospect</command-message>\n<command-name>/retrospect</command-name>"
+
+
 class CollectMessages(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -61,6 +64,16 @@ class CollectMessages(unittest.TestCase):
 
     def claude_session(self, records, slug="-work-app", session="s1"):
         write_jsonl(self.home / ".claude" / "projects" / slug / f"{session}.jsonl", records)
+
+    def claude_subagent(self, name, parent="s1", slug="-work-app"):
+        write_jsonl(self.home / ".claude" / "projects" / slug / parent / "subagents" / f"{name}.jsonl", [
+            {"type": "user", "isSidechain": True, "message": {"content": "subagent prompt"}, "cwd": "/work/app",
+             "sessionId": parent, "timestamp": ago(1)}])
+
+    def cursor_chat(self, name, text, parent=None):
+        chat = self.home / ".cursor" / "projects" / "gone" / "agent-transcripts" / (parent or name)
+        write_jsonl((chat / "subagents" if parent else chat) / f"{name}.jsonl", [
+            {"role": "user", "message": {"content": [{"type": "text", "text": f"<user_query>\n{text}\n</user_query>"}]}}])
 
     def answer_apps(self, text):
         answers = self.home / ".agents" / "retrospect-apps"
@@ -157,14 +170,16 @@ class CollectMessages(unittest.TestCase):
         self.assertEqual((messages[0]["time"], messages[0]["provenance"]), (sent.isoformat().replace("+00:00", "Z"), "uncertain"))
 
     def test_antigravity_history_decides_who_typed(self):
-        """Given conversations that all carry a workspace, one whose ID is in history.jsonl, one with a prompt matching a history line only by its text with other whitespace, one that only contains a history line's text and one matching nothing, plus one without a workspace whose ID is in history, when collected, then ID matches are typed, the full-text match is uncertain and the other two are headless."""
-        self.antigravity_conversation("by-id", ["explain the diff"])
+        """Given conversations that all carry a workspace, one whose ID and prompt share a history line up to whitespace, resumed with a prompt history lacks and one it holds under another conversation's ID, one known only by a slash command, one with a prompt matching a history line only by its text, one that only contains a history line's text and one matching nothing, plus one without a workspace whose ID and prompt share a line, when collected, then prompts matched by ID and text are typed, the other prompts of known or text-matched conversations are uncertain and the last two conversations with a workspace are headless."""
+        self.antigravity_conversation("by-id", ["explain the\n diff", "Review this branch", "what is a slug"])
+        self.antigravity_conversation("by-slash", ["Reply with the word OK"])
         self.antigravity_conversation("by-text", ["rename the\n  helper", "and its tests"])
         self.antigravity_conversation("part-text", ["rename the helper and report"])
         self.antigravity_conversation("no-match", ["Reply with exactly the word OK"])
         history = self.antigravity_conversation("by-id-no-workspace", ["what is a slug"], workspace=None)
         write_jsonl(history, [
-            {"display": "/model", "timestamp": 1, "workspace": "/work/ag", "type": "slash_command", "conversationId": "by-id"},
+            {"display": "/model", "timestamp": 1, "workspace": "/work/ag", "type": "slash_command", "conversationId": "by-slash"},
+            {"display": "explain the diff ", "timestamp": 1, "workspace": "/work/ag", "conversationId": "by-id"},
             {"display": "rename the helper ", "timestamp": 2, "workspace": "/work/ag"},
             {"display": "what is a slug", "timestamp": 3, "workspace": "/work/ag", "conversationId": "by-id-no-workspace"},
         ])
@@ -172,13 +187,16 @@ class CollectMessages(unittest.TestCase):
         summary, messages = self.messages()
 
         self.assertEqual(sorted((m["session"], m["text"], m["project"], m["provenance"]) for m in messages if m["project"]), [
-            ("by-id", "explain the diff", "/work/ag", "typed"),
+            ("by-id", "Review this branch", "/work/ag", "uncertain"),
+            ("by-id", "explain the\n diff", "/work/ag", "typed"),
+            ("by-id", "what is a slug", "/work/ag", "uncertain"),
+            ("by-slash", "Reply with the word OK", "/work/ag", "uncertain"),
             ("by-text", "and its tests", "/work/ag", "uncertain"),
             ("by-text", "rename the\n  helper", "/work/ag", "uncertain")])
         self.assertEqual([(m["session"], m["provenance"]) for m in messages if not m["project"]],
                          [("by-id-no-workspace", "typed")])
         antigravity = summary["harnesses"]["antigravity"]
-        self.assertEqual((antigravity["headless"], antigravity["uncertain_messages"]), (2, 2))
+        self.assertEqual((antigravity["headless"], antigravity["uncertain_messages"]), (2, 5))
         self.assertNotIn("gap", antigravity)
 
     def test_antigravity_without_usable_history_is_uncertain_and_reported(self):
@@ -192,6 +210,16 @@ class CollectMessages(unittest.TestCase):
                 summary, messages = self.messages()
                 self.assertEqual([(m["text"], m["provenance"]) for m in messages], [("explain the diff", "uncertain")])
                 self.assertIn(str(history), summary["harnesses"]["antigravity"]["gap"])
+
+    def test_antigravity_with_empty_history_is_headless(self):
+        """Given a conversation and an empty history.jsonl, when collected, then the conversation is headless and no gap is reported."""
+        self.antigravity_conversation("h1", ["Reply with exactly the word OK"]).touch()
+
+        summary, messages = self.messages()
+
+        self.assertEqual(messages, [])
+        antigravity = summary["harnesses"]["antigravity"]
+        self.assertEqual((antigravity["headless"], "gap" in antigravity), (1, False))
 
     def test_window_starts_at_later_of_stamp_and_fourteen_days(self):
         """Given a stamp three days old, when collected, then the window starts at the stamp and older messages are left out; given no stamp, it starts fourteen days ago; given --since, that time wins."""
@@ -364,31 +392,134 @@ class CollectMessages(unittest.TestCase):
             self.assertIn(str(answers), problem)
             self.assertIn(expected, problem)
 
-    def test_sdk_entrypoints_are_headless(self):
-        """Given sessions where any record's entrypoint starts with sdk-, one of them holding a human-origin record, when collected, then both are headless, nothing is indexed and no app is listed."""
-        self.claude_session([embedded("review this", app="sdk-cli")])
-        self.claude_session([claude_typed("typed", session="s2"), embedded("review this", app="sdk-py", session="s2")], session="s2")
+    def test_sdk_records_are_headless_and_hide_no_other_record(self):
+        """Given a session holding only sdk- records, one of them with a human origin, and a session that adds an sdk- prompt and an sdk- queued prompt to a human-origin and an app prompt, when collected, then the first is headless and the second is interactive with only its human-origin and app prompts."""
+        self.claude_session([embedded("review this", app="sdk-cli"), {**claude_typed("and this"), "entrypoint": "sdk-py"}])
+        self.claude_session([embedded("review this", app="sdk-py", session="s2"), claude_typed("typed", session="s2"),
+                             embedded("from the app", session="s2"), queued("review that", app="sdk-py", session="s2")],
+                            session="s2")
 
-        summary, messages = self.messages()
+        _, summary, slices = self.run_script()
 
-        self.assertEqual((messages, summary["apps"]), ([], []))
-        self.assertEqual(summary["harnesses"]["claude-code"]["headless"], 2)
+        self.assertEqual(sorted((m["text"], m.get("app"), m["provenance"]) for s in slices for m in s["messages"]),
+                         [("from the app", "paper-desk", "uncertain"), ("typed", None, "typed")])
+        self.assertEqual({s["session"]: s["role"] for part in slices for s in part["sessions"]},
+                         {"s1": "headless", "s2": "interactive"})
+        self.assertEqual([a["app"] for a in summary["apps"]], ["paper-desk"])
 
-    def test_human_origin_session_stays_typed_whatever_its_entrypoint(self):
-        """Given a session with an entrypoint, a human-origin prompt and a tagged record without origin, when collected, then only the human-origin prompt is indexed, as typed and without an app."""
+    def test_human_origin_prompt_is_typed_beside_app_prompts(self):
+        """Given a session with an entrypoint, a tagged prompt with a human origin and a tagged prompt without origin, when collected, then the first is typed without an app and the second is the app's, uncertain."""
         self.claude_session([{**claude_typed("keep it short"), "entrypoint": "paper-desk", **SDK_TAGS}, embedded("app prompt")])
 
         summary, messages = self.messages()
 
-        self.assertEqual([(m["text"], m["provenance"], "app" in m) for m in messages], [("keep it short", "typed", False)])
-        self.assertEqual(summary["apps"], [])
+        self.assertEqual(sorted((m["text"], m["provenance"], m.get("app")) for m in messages),
+                         [("app prompt", "uncertain", "paper-desk"), ("keep it short", "typed", None)])
+        self.assertEqual(summary["apps"], [{"app": "paper-desk", "status": "uncertain", "sessions": 1, "messages": 1}])
+
+    def test_each_prompt_takes_the_answer_of_its_own_app(self):
+        """Given one session with tagged and queued prompts of a typed app, an automated app and an unanswered app, in either order, when collected, then the typed app's prompts are typed, the automated app's are dropped, the third's are uncertain, and the summary counts the session under all three."""
+        records = [record(f"{kind} from {app}", app=app) for app in ["paper-desk", "night-runner", "new-desk"]
+                   for kind, record in [("prompt", embedded), ("queued", queued)]]
+        self.answer_apps("paper-desk typed\nnight-runner not-typed\n")
+
+        for order in [records, records[::-1]]:
+            self.claude_session(order)
+            summary, messages = self.messages()
+            self.assertEqual(sorted((m["text"], m["app"], m["provenance"]) for m in messages), [
+                ("prompt from new-desk", "new-desk", "uncertain"), ("prompt from paper-desk", "paper-desk", "typed"),
+                ("queued from new-desk", "new-desk", "uncertain"), ("queued from paper-desk", "paper-desk", "typed")])
+            self.assertEqual(summary["apps"], [
+                {"app": "new-desk", "status": "uncertain", "sessions": 1, "messages": 2},
+                {"app": "night-runner", "status": "not-typed", "sessions": 1, "messages": 0},
+                {"app": "paper-desk", "status": "typed", "sessions": 1, "messages": 2}])
+            self.assertEqual(summary["harnesses"]["claude-code"]["headless"], 0)
+
+    def test_queued_prompts_count_without_a_user_record(self):
+        """Given a transcript holding only a queued prompt of a typed app, one whose queued prompt names no app beside a record that names one, and one beside records that name two, when collected, then the first two are the typed app's and the third is uncertain without an app."""
+        other = lambda app, session: {"type": "assistant", "entrypoint": app, "sessionId": session, "timestamp": ago(1)}
+        self.answer_apps("paper-desk typed\nnight-runner typed\n")
+        self.claude_session([queued("own app", session="own")], session="own")
+        self.claude_session([queued("one app", app=None, session="one"), other("paper-desk", "one")], session="one")
+        self.claude_session([queued("two apps", app=None, session="two"), other("paper-desk", "two"),
+                             other("night-runner", "two")], session="two")
+
+        _, messages = self.messages()
+
+        self.assertEqual(sorted((m["text"], m.get("app"), m["provenance"]) for m in messages), [
+            ("one app", "paper-desk", "typed"), ("own app", "paper-desk", "typed"), ("two apps", None, "uncertain")])
+
+    def test_app_session_without_prompts_is_headless(self):
+        """Given app sessions holding only a scheduled turn or only a notification, when collected, then both are headless, no file is unrecognized and no app is listed."""
+        for turn in ["scheduled", "task_notification"]:
+            self.claude_session([embedded("run the check", session=turn, tags={"promptSource": "system", "turnOrigin": turn})],
+                                session=turn)
+
+        summary, messages = self.messages()
+
+        self.assertEqual((messages, summary["apps"]), ([], []))
+        claude = summary["harnesses"]["claude-code"]
+        self.assertEqual((claude["status"], claude["headless"], claude["unrecognized_files"]), ("read", 2, 0))
+
+    def test_sessions_that_name_no_sender_are_unrecognized(self):
+        """Given sessions whose prompt has either tag or is queued but where no record has an entrypoint or origin, and one whose entrypoint comes with neither tag nor origin, when collected, then all four files are unrecognized."""
+        self.claude_session([embedded("a", app=None, tags={"promptSource": "sdk"})], session="source")
+        self.claude_session([embedded("b", app=None, tags={"turnOrigin": "sdk"})], session="turn")
+        self.claude_session([queued("c", app=None)], session="queued")
+        self.claude_session([embedded("d", tags={})], session="untagged")
+
+        summary, messages = self.messages()
+
+        self.assertEqual(messages, [])
+        claude = summary["harnesses"]["claude-code"]
+        self.assertEqual((claude["status"], claude["headless"], claude["unrecognized_files"]), ("unrecognized", 0, 4))
+
+    def test_retrospect_sessions_are_excluded_whatever_their_provenance(self):
+        """Given sessions that invoke retrospect through a not-typed app, an sdk- run, a queued prompt and an app prompt beside a human-origin one, a not-typed and an exec Codex session, a Cursor chat, and Antigravity conversations that are headless or show the command only in history, each with its subagents, when collected, then no slice lists any of them and each invoking session is reported once."""
+        self.answer_apps("night-runner not-typed\n")
+        self.claude_session([embedded(INVOKE, app="night-runner", session="c-app")], session="c-app")
+        self.claude_session([embedded("/retrospect", app="sdk-cli", session="c-sdk")], session="c-sdk")
+        self.claude_session([embedded("start", session="c-queued"), queued("/retrospect", session="c-queued")], session="c-queued")
+        self.claude_session([embedded(INVOKE, session="c-mixed"), claude_typed("pick two", session="c-mixed")], session="c-mixed")
+        for parent in ["c-app", "c-sdk", "c-queued", "c-mixed"]:
+            self.claude_subagent(f"agent-{parent}", parent=parent)
+        self.codex_session("x-app", {"originator": "night-runner", "source": "vscode"},
+                           "# Context from my IDE setup:\n\n## My request:\n$retrospect")
+        self.codex_session("x-exec", {"originator": "codex_exec", "source": "exec"}, "$retrospect since monday")
+        for name, parent in [("x-sub", "x-app"), ("x-nested", "x-sub")]:
+            self.codex_session(name, {"originator": "night-runner", "parent_thread_id": parent, "source": {
+                "subagent": {"thread_spawn": {"parent_thread_id": parent}}}}, "read a slice")
+        self.cursor_chat("u-chat", "/retrospect")
+        self.cursor_chat("u-sub", "read a slice", parent="u-chat")
+        self.antigravity_conversation("g-headless", ["/retrospect"])
+        history = self.antigravity_conversation("g-history", ["expanded skill text"])
+        write_jsonl(history, [{"display": "/retrospect", "type": "slash_command", "conversationId": "g-history"}])
+        self.claude_session([claude_typed("keep this")])
+        self.claude_subagent("agent-kept")
+
+        _, summary, slices = self.run_script()
+
+        self.assertEqual([m["text"] for s in slices for m in s["messages"]], ["keep this"])
+        self.assertEqual(sorted(x["session"] for s in slices for x in s["sessions"]), ["agent-kept", "s1"])
+        self.assertEqual([x["session"] for x in summary["excluded_sessions"]], [
+            "g-headless", "g-history", "c-app", "c-mixed", "c-queued", "c-sdk", "x-app", "x-exec", "u-chat"])
+
+    def test_project_filter_keeps_the_app_and_session_of_a_kept_message(self):
+        """Given an app session that started in another project and moved into this one, when collected with this project, then its message there is indexed, its session is listed once with the transcript, and the summary lists the app."""
+        self.claude_session([embedded("elsewhere", cwd="/work/other"), embedded("here")])
+
+        _, summary, slices = self.run_script("--project", "/work/app")
+
+        messages, sessions = ([x for s in slices for x in s[key]] for key in ["messages", "sessions"])
+        self.assertEqual([m["text"] for m in messages], ["here"])
+        self.assertEqual([s["transcript"] for s in sessions], [messages[0]["transcript"]])
+        self.assertEqual(summary["apps"], [{"app": "paper-desk", "status": "uncertain", "sessions": 1, "messages": 1}])
 
     def test_retrospect_session_opened_outside_window_or_project_is_excluded(self):
         """Given a session that invoked retrospect before the window and speaks inside it, and one that invoked it in another project and speaks in this one, when collected with that window and project, then neither appears in messages or sessions and both are listed as excluded."""
-        invoke = "<command-message>retrospect</command-message>\n<command-name>/retrospect</command-name>"
         self.claude_session([claude_typed("keep this")])
-        self.claude_session([claude_typed(invoke, session="early", days=5), claude_typed("pick two", session="early")], session="early")
-        self.claude_session([claude_typed(invoke, session="moved", cwd="/work/other"), claude_typed("pick one", session="moved")],
+        self.claude_session([claude_typed(INVOKE, session="early", days=5), claude_typed("pick two", session="early")], session="early")
+        self.claude_session([claude_typed(INVOKE, session="moved", cwd="/work/other"), claude_typed("pick one", session="moved")],
                             session="moved")
 
         _, summary, slices = self.run_script("--since", ago(3), "--project", "/work/app")

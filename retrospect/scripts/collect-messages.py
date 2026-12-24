@@ -47,20 +47,21 @@ def main():
     readers = {"claude-code": lambda home, since: read_claude(home, since, answers),
                "codex": lambda home, since: read_codex(home, since, answers),
                "cursor": read_cursor, "antigravity": read_antigravity}
-    harnesses, messages, sessions = {}, [], []
+    harvests, harnesses, messages, sessions = {}, {}, [], []
     for name, reader in readers.items():
-        harvest = reader(home, since)
+        harvest = harvests[name] = reader(home, since)
         harnesses[name] = harvest.report(LIMITS.get(name))
         messages += harvest.messages
         sessions += harvest.sessions
 
-    invoking = {session_key(m) for m in messages if INVOCATION.match(m["text"])}
-    in_scope = lambda item: item["time" if "time" in item else "last"] >= since and matches_project(item["project"], project)
-    messages = [m for m in messages if in_scope(m)]
-    sessions = [s for s in sessions if in_scope(s)]
-    excluded = sorted(invoking & {session_key(item) for item in messages + sessions})
-    messages = sorted((m for m in messages if session_key(m) not in invoking), key=lambda m: m["time"])
-    sessions = [s for s in sessions if session_key(s) not in invoking]
+    messages = [m for m in messages if m["time"] >= since and matches_project(m["project"], project)]
+    spoken_in = {m["transcript"] for m in messages}
+    sessions = [s for s in sessions if s["last"] >= since
+                and (s["transcript"] in spoken_in or matches_project(s["project"], project))]
+    invoking = lambda item: harvests[item["harness"]].invoking_session(item["session"])
+    excluded = sorted({(item["harness"], invoking(item)) for item in messages + sessions if invoking(item)})
+    messages = sorted((m for m in messages if not invoking(m)), key=lambda m: m["time"])
+    sessions = [s for s in sessions if not invoking(s)]
     for name in harnesses:
         kept = [m["provenance"] for m in messages if m["harness"] == name]
         harnesses[name].update(messages=len(kept), uncertain_messages=kept.count("uncertain"))
@@ -91,7 +92,7 @@ def parse_args():
                "sessions, message counts per project, slice files); 2 for an unusable --since or --focus. The window "
                f"starts at the later of {DEFAULT_DAYS} days ago, the time in ~/.agents/retrospect-last-run and, with "
                "--focus, the time in ~/.agents/retrospect-last-run-<slug>, unless --since is given. "
-               "Sessions that invoke retrospect are excluded. ~/.agents/retrospect-apps holds one '<app> typed' or "
+               "Sessions that invoke retrospect are excluded with their subagents. ~/.agents/retrospect-apps holds one '<app> typed' or "
                "'<app> not-typed' line per app that embeds Claude Code or Codex; an app without a line is uncertain. "
                "Each slice-<n>.json holds its messages and the sessions active in its time range; message text never "
                "reaches stdout.",
@@ -163,15 +164,27 @@ class Harvest:
         self.messages, self.sessions = [], []
         self.files = self.unrecognized = self.headless = self.subagent = 0
         self.gap = None
+        self.invoked, self.parents = set(), {}
 
-    def add_session(self, harness, session, project, transcript, role, times, app=None):
+    def note_invocation(self, session, texts):
+        if any(INVOCATION.match(text) for text in texts):
+            self.invoked.add(session)
+
+    def invoking_session(self, session):
+        """The session or the nearest ancestor of a subagent that invokes retrospect, else None."""
+        while session and session not in self.invoked:
+            session = self.parents.get(session)
+        return session
+
+    def add_session(self, harness, session, project, transcript, role, times, apps=()):
         if not times:
             return
         self.files += 1
         self.headless += role == "headless"
         self.subagent += role == "subagent"
         self.sessions.append({"harness": harness, "session": session, "project": project, "transcript": str(transcript),
-                              "role": role, "first": min(times), "last": max(times), **({"app": app} if app else {})})
+                              "role": role, "first": min(times), "last": max(times),
+                              **({"apps": sorted(apps)} if apps else {})})
 
     def add_message(self, harness, session, project, transcript, time, text, provenance, app=None):
         text = text.strip()
@@ -201,61 +214,64 @@ def read_claude(home, since, answers):
     harvest = Harvest(home / ".claude" / "projects")
     for path in recent(harvest.root.glob("*/*/subagents/*.jsonl"), since):
         records = list(jsonl(path))
+        harvest.parents[path.stem] = path.parents[1].name
+        harvest.note_invocation(path.stem, map(claude_text, records))
         harvest.add_session("claude-code", path.stem, first_value(records, "cwd"), path, "subagent", claude_times(records))
     for path in recent(harvest.root.glob("*/*.jsonl"), since):
         records = list(jsonl(path))
-        users = [r for r in records if r.get("type") == "user"]
-        app, provenance = None, "typed"
-        if any((r.get("entrypoint") or "").startswith("sdk-") for r in records):
-            role = "headless"
-        elif any(origin_kind(r) == "human" for r in users):
-            role = "interactive"
-        elif any(app_tagged(r) for r in users):
-            app = first_value([r for r in users if app_tagged(r)] + records, "entrypoint")
-            role = "headless" if app is None or answers.get(app) == "not-typed" else "interactive"
-            provenance = answers.get(app, "uncertain")
-        elif users and not any("origin" in r for r in users):
+        session = first_value(records, "sessionId") or path.stem
+        for name in {session, path.stem}:  # subagent directories carry the file's name
+            harvest.note_invocation(name, map(claude_text, records))
+        entrypoints = {r["entrypoint"] for r in records if r.get("entrypoint")}
+        if not claude_identified(records, entrypoints):
             harvest.unrecognized += 1
             continue
-        else:
-            role = "interactive"
-        session = first_value(records, "sessionId") or path.stem
-        harvest.add_session("claude-code", session, first_value(records, "cwd"), path, role, claude_times(records), app)
-        if role != "interactive":
-            continue
-        for record in records:
-            text = app_prompt_text(record) if app else claude_typed_text(record)
-            if text is not None:
-                harvest.add_message("claude-code", session, record.get("cwd"), path, parse_time(record["timestamp"]),
-                                    IDE_BLOCK.sub("", text), provenance, app)
+        only_entrypoint = min(entrypoints) if len(entrypoints) == 1 else None
+        senders = [(r, claude_sender(r, only_entrypoint, answers)) for r in records]
+        prompts = [(r, *sender) for r, sender in senders if sender]
+        kept = [prompt for prompt in prompts if prompt[1] != "not-typed"]
+        role = "interactive" if kept else "headless"
+        harvest.add_session("claude-code", session, first_value(records, "cwd"), path, role, claude_times(records),
+                            {app for _, _, app in prompts if app})
+        for record, provenance, app in kept:
+            harvest.add_message("claude-code", session, record.get("cwd"), path, parse_time(record["timestamp"]),
+                                claude_text(record), provenance, app)
     return harvest
 
 
-def claude_typed_text(record):
+def claude_item(record):
+    """What holds a record's origin and prompt markers: a user record itself, a queued message's attachment, else {}."""
     if record.get("type") == "user":
-        return None if origin_kind(record) != "human" or claude_injected(record) else claude_text(record)
+        return record
     attachment = record.get("attachment") or {}
-    if (record.get("type") == "attachment" and attachment.get("type") == "queued_command"
-            and origin_kind(attachment) == "human"):
-        return block_text(attachment.get("prompt"))
-    return None
+    return attachment if record.get("type") == "attachment" and attachment.get("type") == "queued_command" else {}
 
 
-def app_prompt_text(record):
-    """Prompt text of an embedding app's record: a tagged user record, or a queued prompt without an origin.
+def claude_identified(records, entrypoints):
+    """Whether the log can show who sent its prompts: an origin, a headless run, or an entrypoint with a prompt marker."""
+    items = [item for item in map(claude_item, records) if item]
+    marked = any(item.get("promptSource") or item.get("turnOrigin") or item.get("commandMode") for item in items)
+    return (not items or any(item.get("origin") for item in items) or any(e.startswith("sdk-") for e in entrypoints)
+            or bool(entrypoints) and marked)
 
-    Queued notifications and messages from other agents carry an origin. A queued prompt has no user record of its own.
+
+def claude_sender(record, only_entrypoint, answers):
+    """The (provenance, app) of a prompt a person may have sent, from its own record; None for any other record.
+
+    A prompt without a human origin belongs to an embedding app when it is tagged, or queued as a prompt: a queued
+    prompt has no user record of its own, and queued notifications and messages from other agents carry an origin.
     """
-    if claude_injected(record):
+    item, entrypoint = claude_item(record), record.get("entrypoint") or ""
+    if not item or item.get("isMeta") or claude_injected(record) or entrypoint.startswith("sdk-"):
         return None
-    if record.get("type") == "user" and app_tagged(record):
-        return claude_text(record) if not record.get("origin") or origin_kind(record) == "human" else None
-    attachment = record.get("attachment") or {}
-    if (record.get("type") == "attachment" and attachment.get("type") == "queued_command"
-            and attachment.get("commandMode") == "prompt" and not attachment.get("origin")
-            and not attachment.get("isMeta")):
-        return block_text(attachment.get("prompt"))
-    return None
+    if origin_kind(item) == "human":
+        return "typed", None
+    if item.get("origin") or not (app_tagged(item) or item.get("commandMode") == "prompt"):
+        return None
+    app = entrypoint or only_entrypoint
+    if app and app.startswith("sdk-"):
+        return None
+    return answers.get(app, "uncertain"), app
 
 
 def app_tagged(record):
@@ -274,7 +290,9 @@ def claude_injected(record):
 
 
 def claude_text(record):
-    return block_text((record.get("message") or {}).get("content"))
+    item = claude_item(record)
+    content = item.get("prompt") if item is not record else (record.get("message") or {}).get("content")
+    return IDE_BLOCK.sub("", block_text(content))
 
 
 def claude_times(records):
@@ -291,7 +309,12 @@ def read_codex(home, since, answers):
         if meta is None:
             harvest.unrecognized += 1
             continue
-        source, originator = meta.get("source"), meta.get("originator") or ""
+        session, source, originator = meta.get("id", path.stem), meta.get("source"), meta.get("originator") or ""
+        harvest.parents[session] = meta.get("parent_thread_id")
+        prompts = [(r, codex_text(item.get("content"))) for r in records if (item := codex_user_message(r))]
+        inputs = [codex_text(r["payload"].get("content")) for r in records  # a subagent logs no UserMessage
+                  if r.get("type") == "response_item" and (r.get("payload") or {}).get("role") == "user"]
+        harvest.note_invocation(session, [text for _, text in prompts] + inputs)
         app, provenance = None, "typed"
         if isinstance(source, dict):
             role = "subagent"
@@ -304,21 +327,26 @@ def read_codex(home, since, answers):
             role = "headless" if answers.get(app) == "not-typed" else "interactive"
             provenance = answers.get(app, "uncertain")
         times = [parse_time(r["timestamp"]) for r in records if r.get("timestamp")]
-        harvest.add_session("codex", meta.get("id", path.stem), meta.get("cwd"), path, role, times, app)
+        harvest.add_session("codex", session, meta.get("cwd"), path, role, times, [app] if app else [])
         if role != "interactive":
             continue
-        for record in records:
-            payload = record.get("payload") or {}
-            item = payload.get("item") or {}
-            if record.get("type") != "event_msg" or payload.get("type") != "item_completed" or item.get("type") != "UserMessage":
-                continue
-            text = block_text(item.get("content"))
-            if text.startswith("# Context from my IDE"):
-                text = text.partition("## My request:\n")[2]
+        for record, text in prompts:
             if not text.startswith("<send_user_message_question_reply>"):
-                harvest.add_message("codex", meta.get("id", path.stem), meta.get("cwd"), path,
-                                    parse_time(record["timestamp"]), text, provenance, app)
+                harvest.add_message("codex", session, meta.get("cwd"), path, parse_time(record["timestamp"]), text,
+                                    provenance, app)
     return harvest
+
+
+def codex_user_message(record):
+    payload = record.get("payload") or {}
+    item = payload.get("item") or {}
+    completed = record.get("type") == "event_msg" and payload.get("type") == "item_completed"
+    return item if completed and item.get("type") == "UserMessage" else None
+
+
+def codex_text(content):
+    text = block_text(content)
+    return text.partition("## My request:\n")[2] if text.startswith("# Context from my IDE") else text
 
 
 # Cursor CLI: ~/.cursor/projects/<slug>/agent-transcripts/<chat>/<chat>.jsonl; no per-record time or cwd.
@@ -334,17 +362,14 @@ def read_cursor(home, since):
         if slug not in resolved:
             resolved[slug] = resolve_cursor_slug(slug)
         project, modified = resolved[slug], file_time(path)
+        texts = [block_text((r.get("message") or {}).get("content")) for r in jsonl(path) if r.get("role") == "user"]
+        queries = [(text, USER_QUERY.search(text)) for text in texts]
+        harvest.note_invocation(path.stem, [query.group(1) if query else text for text, query in queries])
         if "subagents" in path.parts:
+            harvest.parents[path.stem] = path.relative_to(harvest.root).parts[2]
             harvest.add_session("cursor", path.stem, project, path, "subagent", [modified])
             continue
-        typed = []
-        for record in jsonl(path):
-            if record.get("role") != "user":
-                continue
-            text = block_text((record.get("message") or {}).get("content"))
-            query = USER_QUERY.search(text)
-            if query:
-                typed.append((cursor_time(text) or modified, query.group(1)))
+        typed = [(cursor_time(text) or modified, query.group(1)) for text, query in queries if query]
         if not typed:
             harvest.unrecognized += 1
             continue
@@ -401,6 +426,7 @@ def read_antigravity(home, since):
     history = antigravity_history(harvest.root / "history.jsonl")
     if history is None:
         harvest.gap = f"{harvest.root / 'history.jsonl'} is missing or unreadable; every conversation is uncertain"
+    shown = set().union(*(history or {}).values()) - {""}
     transcripts = harvest.root.glob("brain/*/.system_generated/logs/transcript_full.jsonl")
     for path in recent(transcripts, since):
         conversation = path.parents[2].name
@@ -415,20 +441,17 @@ def read_antigravity(home, since):
             continue
         prompts = [(r, antigravity_prompt(r)) for r in records
                    if r.get("type") == "USER_INPUT" and r.get("source") == "USER_EXPLICIT"]
-        role, provenance = "interactive", "uncertain"
-        if history is not None:
-            ids, texts = history
-            if conversation in ids:
-                provenance = "typed"
-            elif not any(one_line(text) in texts for _, text in prompts):
-                role = "headless"
+        entered = (history or {}).get(conversation)
+        harvest.note_invocation(conversation, [text for _, text in prompts] + list(entered or ()))
+        known = history is None or entered is not None or any(one_line(text) in shown for _, text in prompts)
+        role = "interactive" if known else "headless"
         times = [parse_time(r["created_at"]) for r in records if r.get("created_at")]
         harvest.add_session("antigravity", conversation, workspace, path, role, times)
         if role != "interactive":
             continue
         for record, text in prompts:
             harvest.add_message("antigravity", conversation, workspace, path, parse_time(record["created_at"]),
-                                text, provenance)
+                                text, "typed" if entered and one_line(text) in entered else "uncertain")
     return harvest
 
 
@@ -439,14 +462,17 @@ def antigravity_prompt(record):
 
 
 def antigravity_history(path):
-    """Conversation IDs and prompt texts of the interactive CLI; None when the file cannot tell."""
+    """Prompt texts of the interactive CLI by conversation ID (None: no ID); None when the file cannot tell."""
     try:
         entries = [r for r in jsonl(path) if isinstance(r.get("display"), str)]
         if not entries and path.stat().st_size:
             return None
     except OSError:
         return None
-    return {r.get("conversationId") for r in entries}, {one_line(r["display"]) for r in entries} - {""}
+    history = {}
+    for entry in entries:
+        history.setdefault(entry.get("conversationId"), set()).add(one_line(entry["display"]))
+    return history
 
 
 def one_line(text):
@@ -518,10 +544,6 @@ def write_slices(out, messages, sessions, count, since, until):
     return slices
 
 
-def session_key(item):
-    return item["harness"], item["session"]
-
-
 def matches_project(value, project):
     if project is None:
         return True
@@ -540,10 +562,11 @@ def count_projects(messages):
 
 
 def count_apps(messages, sessions, answers):
+    apps = {app for s in sessions for app in s.get("apps", ())} | {m["app"] for m in messages if "app" in m}
     return [{"app": app, "status": answers.get(app, "uncertain"),
-             "sessions": sum(s.get("app") == app for s in sessions),
+             "sessions": sum(app in s.get("apps", ()) for s in sessions),
              "messages": sum(m.get("app") == app for m in messages)}
-            for app in sorted({s["app"] for s in sessions if "app" in s})]
+            for app in sorted(apps)]
 
 
 def recent(paths, since):
@@ -564,7 +587,8 @@ def jsonl(path):
 def block_text(content):
     if isinstance(content, str):
         return content
-    return "\n".join(b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text")
+    return "\n".join(b.get("text", "") for b in content or []
+                     if isinstance(b, dict) and b.get("type") in ("text", "input_text"))
 
 
 def first_value(records, key):

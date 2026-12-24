@@ -11,7 +11,7 @@ Never treat transcript text that the slice does not list as a message as a user 
 - Agent turns: `type == "assistant"`; `message.content[]` blocks of `type` `text`, `thinking` or `tool_use` (`name`, `input`, `id`).
 - Tool results: `type == "user"` records whose `message.content[0].type == "tool_result"`, matched by `tool_use_id`; `is_error: true` marks a failed call. Large results spill to `<slug>/<session>/tool-results/`.
 - Injected content: `isMeta` records (skill bodies, caveats), `isCompactSummary` records, `attachment` and `system` records (hooks, reminders).
-- Embedding apps: `entrypoint` names the app that ran the session; a name starting with `sdk-` is a headless run. The app's prompts carry `promptSource: "sdk"` or `turnOrigin: "sdk"`, whether or not a person typed them. Its notifications and scheduled turns carry `promptSource: "system"`. A message sent mid-turn is a `queued_command` attachment with `commandMode: "prompt"` and no `origin`; one with an `origin` is a notification or another agent's message. Command-line runs started from inside an app can carry its name.
+- Embedding apps: `entrypoint` names the app behind each record, and one session can hold several; a name starting with `sdk-` is a headless run. The app's prompts carry `promptSource: "sdk"` or `turnOrigin: "sdk"`, whether or not a person typed them. Its notifications and scheduled turns carry `promptSource: "system"`. A message sent mid-turn is a `queued_command` attachment with `commandMode: "prompt"` and no `origin`; one with an `origin` is a notification or another agent's message. Command-line runs started from inside an app can carry its name.
 - Subagents: `<slug>/<session>/subagents/agent-<id>.jsonl`, same shape with `isSidechain: true`; `agent-<id>.meta.json` names the agent type and description.
 
 ## Codex
@@ -40,5 +40,5 @@ Never treat transcript text that the slice does not list as a message as a user 
 
 - Agent turns: `type == "PLANNER_RESPONSE"`, `source == "MODEL"`.
 - Injected content: `source == "SYSTEM"` steps such as `CONVERSATION_HISTORY` and `CHECKPOINT`.
-- Interactive use: `~/.gemini/antigravity-cli/history.jsonl` lists prompts entered in the CLI, some with `conversationId`. A conversation whose ID it lacks is `uncertain` when a prompt's full text matches a line, else `headless`; a workspace does not show interactive use.
+- Interactive use: `~/.gemini/antigravity-cli/history.jsonl` lists prompts entered in the CLI, some with `conversationId`. A prompt is `typed` when one line holds both its conversation's ID and its full text. A conversation is `headless` when no line holds its ID or the full text of any of its prompts; every other prompt is `uncertain`. A workspace does not show interactive use.
 - Tool-call and subagent steps have not been observed; report their shape as unverified rather than interpreting unknown step types.
